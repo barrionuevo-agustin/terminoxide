@@ -1,12 +1,14 @@
 ---
 interface Props {
   caption: string;
+  queryLabel: string;
+  locale: string;
   rows: { query: string; rest: number; grpc: number }[];
   scaleMax?: number;
 }
 
-const { caption, rows, scaleMax } = Astro.props;
-const formatLatency = new Intl.NumberFormat("es-AR", {
+const { caption, queryLabel, locale, rows, scaleMax } = Astro.props;
+const formatLatency = new Intl.NumberFormat(locale, {
   minimumFractionDigits: 4,
   maximumFractionDigits: 4,
 });
@@ -16,7 +18,7 @@ const formatLatency = new Intl.NumberFormat("es-AR", {
   <caption class="sr-only">{caption}</caption>
   <thead>
     <tr>
-      <th scope="col">Consulta</th>
+      <th scope="col">{queryLabel}</th>
       <th scope="col">REST (ms)</th>
       <th scope="col">gRPC (ms)</th>
     </tr>

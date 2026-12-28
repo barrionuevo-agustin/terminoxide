@@ -145,6 +145,7 @@ const cssHeight = typeof height === "number" ? `${height}px` : height;
       const context = canvas?.getContext("2d", { alpha: false });
       if (!canvas || !context) return;
 
+      const groups = document.documentElement.lang === "en" ? clinicalTermGroups.en : clinicalTermGroups.es;
       const listeners = new AbortController();
       const options = { signal: listeners.signal };
       const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -298,7 +299,7 @@ const cssHeight = typeof height === "number" ? `${height}px` : height;
           const font = `600 ${size}px Consolas, monospace`;
           context.font = font;
           const advance = context.measureText("M").width;
-          const terms = clinicalTermGroups[termLanes.length % clinicalTermGroups.length];
+          const terms = groups[termLanes.length % groups.length];
           const start = row.border + 5;
           const available = width - start;
           const gap = available < 145 ? " " : "  ";

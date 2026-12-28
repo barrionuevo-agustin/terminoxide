@@ -34,6 +34,7 @@ const { symbol } = Astro.props;
       const context = canvas?.getContext("2d");
       if (!canvas || !context) return;
 
+      const groups = document.documentElement.lang === "en" ? clinicalTermGroups.en : clinicalTermGroups.es;
       const listeners = new AbortController();
       const options = { signal: listeners.signal };
       const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -84,7 +85,7 @@ const { symbol } = Astro.props;
         advance = context.measureText("M").width;
         count = Math.ceil(width / advance) + 2;
         rows = Array.from({ length: Math.ceil(height / line) }, (_, index) => {
-          const loop = clinicalTermGroups[index % clinicalTermGroups.length].join(" ") + " ";
+          const loop = groups[index % groups.length].join(" ") + " ";
           return {
             tape: loop.repeat(Math.ceil(count / loop.length) + 1),
             period: loop.length,

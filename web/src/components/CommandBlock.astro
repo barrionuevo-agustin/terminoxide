@@ -1,12 +1,30 @@
 ---
+import type { Language } from "../data/landingCopy";
+
 interface Props {
   command: string;
   label: string;
   copyLabel: string;
   describedBy: string;
+  language: Language;
 }
 
-const { command, label, copyLabel, describedBy } = Astro.props;
+const { command, label, copyLabel, describedBy, language } = Astro.props;
+const copy = language === "en"
+  ? {
+      button: "Copy",
+      copied: "Copied",
+      copiedMessage: "Command copied to the clipboard.",
+      selected: "Selected",
+      selectedMessage: "Command selected. Use your device’s copy command.",
+    }
+  : {
+      button: "Copiar",
+      copied: "Copiado",
+      copiedMessage: "Comando copiado al portapapeles.",
+      selected: "Seleccionado",
+      selectedMessage: "Comando seleccionado. Usa la opción de copiar de tu dispositivo.",
+    };
 
 function tokenStyle(token: string, index: number) {
   if (index === 0) return "code-program";
@@ -18,14 +36,58 @@ function tokenStyle(token: string, index: number) {
 const tokens = command.split(/(\s+)/).map((text, index) => ({ text, style: tokenStyle(text, index) }));
 ---
 
-<div class="command" data-command>
+<div
+  class="command"
+  data-command
+  data-copied={copy.copied}
+  data-copied-message={copy.copiedMessage}
+  data-selected={copy.selected}
+  data-selected-message={copy.selectedMessage}
+>
   <div class="command-toolbar">
     <span class="command-language"><span class="terminal-icon" aria-hidden="true"></span>Bash</span>
-    <button type="button" class="copy-button" aria-label={copyLabel} hidden>Copiar</button>
+    <button type="button" class="copy-button" aria-label={copyLabel} hidden>{copy.button}</button>
   </div>
   <pre tabindex="0" aria-label={label} aria-describedby={describedBy}><code>{tokens.map(({ text, style }) => style ? <span class={style}>{text}</span> : text)}</code></pre>
   <span class="sr-only" role="status"></span>
 </div>
+
+<script>
+  document.querySelectorAll<HTMLElement>("[data-command]").forEach((block) => {
+    const copyButton = block.querySelector<HTMLButtonElement>("button");
+    const command = block.querySelector<HTMLElement>("code");
+    const status = block.querySelector<HTMLElement>('[role="status"]');
+    if (!copyButton || !command || !status) return;
+
+    const copyLabel = copyButton.textContent;
+    const { copied, copiedMessage, selected, selectedMessage } = block.dataset;
+    copyButton.hidden = false;
+    let resetLabel: number;
+
+    copyButton.addEventListener("click", async () => {
+      window.clearTimeout(resetLabel);
+
+      try {
+        await navigator.clipboard.writeText(command.textContent ?? "");
+        copyButton.textContent = copied ?? copyLabel;
+        status.textContent = copiedMessage ?? "";
+      } catch {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(command);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        copyButton.textContent = selected ?? copyLabel;
+        status.textContent = selectedMessage ?? "";
+      }
+
+      resetLabel = window.setTimeout(() => {
+        copyButton.textContent = copyLabel;
+        status.textContent = "";
+      }, 3000);
+    });
+  });
+</script>
 
 <style>
   .command {

@@ -16,6 +16,8 @@ npm --prefix web run preview
 
 El sitio compilado queda en `web/dist/`.
 
+La portada `/` está en inglés y `/es/` está en español. Ambas rutas usan [Landing.astro](src/components/Landing.astro) y los textos de [landingCopy.ts](src/data/landingCopy.ts). Al publicar en GitHub Pages, las dos rutas quedan bajo `/terminoxide/`.
+
 ## Fuentes del benchmark
 
 Las mediciones del 28 de diciembre de 2026 usaron el índice v7 de `target/replacement-pinned/snapshot/` con 589.568 conceptos. Los informes locales se guardan bajo `target/`.
@@ -35,7 +37,7 @@ El hero usa [AsciiTerrainWave.astro](src/components/AsciiTerrainWave.astro). La 
 npm install gsap
 ```
 
-Ejemplo en `src/pages/index.astro`:
+Ejemplo de uso en un componente Astro:
 
 ```astro
 ---

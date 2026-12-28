@@ -1,0 +1,302 @@
+---
+import { Image } from "astro:assets";
+import "@fontsource-variable/inter";
+import atlas from "../assets/atlas-terminos.webp";
+import symbol from "../assets/simbolo.svg?url";
+import AsciiTerrainWave from "./AsciiTerrainWave.astro";
+import BenchmarkTable from "./BenchmarkTable.astro";
+import CommandBlock from "./CommandBlock.astro";
+import FooterTermMark from "./FooterTermMark.astro";
+import { landingCopy, type Language } from "../data/landingCopy";
+import "../styles/global.css";
+
+interface Props {
+  language: Language;
+}
+
+const { language } = Astro.props;
+const { locale, title, description, navigation, hero, features, benchmark, quickstart, footer } = landingCopy[language];
+const basePath = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/`;
+const paths = { en: basePath, es: `${basePath}es/` };
+const alternate = language === "en" ? "es" : "en";
+const site = Astro.site ?? Astro.url;
+const benchmarkDate = "2026-12-28";
+const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
+const formatCount = new Intl.NumberFormat(locale);
+const formatSize = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const repository = "https://github.com/barrionuevo-agustin/terminoxide";
+const documentation = `${repository}/blob/master/README.md`;
+const sectionLinks = [
+  { anchor: "#introduccion", label: navigation.engine },
+  { anchor: "#benchmark", label: navigation.benchmark },
+  { anchor: "#inicio-rapido", label: navigation.quickstart },
+];
+const terminologies = [
+  { name: "LOINC", format: features.loincFormat },
+  { name: "SNOMED CT", format: features.snomedFormat },
+  { name: features.icd10, format: features.icdFormat },
+  { name: features.icd11, format: features.icdFormat },
+];
+const searchP95 = [
+  { query: features.exact, rest: 0.4666, grpc: 0.5028 },
+  { query: features.prefix, rest: 0.2700, grpc: 0.3359 },
+  { query: features.typo, rest: 0.3068, grpc: 0.3885 },
+];
+const semanticP95 = [
+  { query: benchmark.scopeExact, rest: 0.8433, grpc: 0.6826 },
+  { query: benchmark.scopeTypo, rest: 0.7752, grpc: 0.5203 },
+  { query: benchmark.scopeShortTypo, rest: 0.6661, grpc: 0.5594 },
+  { query: benchmark.scopeTotal, rest: 0.8197, grpc: 0.6489 },
+  { query: benchmark.validate, rest: 0.2426, grpc: 0.2274 },
+  { query: benchmark.medicine, rest: 0.3608, grpc: 0.2692 },
+  { query: benchmark.medicineKit, rest: 0.3998, grpc: 0.3181 },
+  { query: benchmark.classifyMapped, rest: 0.2590, grpc: 0.2082 },
+  { query: benchmark.classifyReview, rest: 0.2445, grpc: 0.2010 },
+  { query: benchmark.inactive, rest: 0.2091, grpc: 0.1859 },
+];
+const buildCommand = [
+  "cargo run --release \\",
+  "  -p terminoxide-cli -- build \\",
+  "  --source loinc \\",
+  "  --input ./releases/Loinc_2.83.zip \\",
+  "  --index ./target/loinc-index",
+].join("\n");
+const serveCommand = [
+  "cargo run --release \\",
+  "  -p terminoxide-cli -- serve \\",
+  "  --index ./target/loinc-index \\",
+  "  --rest-bind 127.0.0.1:8080 \\",
+  "  --grpc-bind 127.0.0.1:50051",
+].join("\n");
+const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.searchTerm}&system=loinc&language=${quickstart.searchLanguage}&limit=5'`;
+---
+
+<!doctype html>
+<html lang={language}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0b" />
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={new URL(paths[language], site).href} />
+    <meta property="og:locale" content={locale.replace("-", "_")} />
+    <meta property="og:locale:alternate" content={landingCopy[alternate].locale.replace("-", "_")} />
+    <link rel="canonical" href={new URL(paths[language], site).href} />
+    <link rel="alternate" hreflang="en" href={new URL(paths.en, site).href} />
+    <link rel="alternate" hreflang="es" href={new URL(paths.es, site).href} />
+    <link rel="alternate" hreflang="x-default" href={new URL(paths.en, site).href} />
+    <link rel="icon" type="image/svg+xml" href={symbol} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#contenido">{navigation.skip}</a>
+    <header class="site-header" id="inicio">
+      <div class="shell header-inner">
+        <a class="wordmark" href="#inicio">
+          <img src={symbol} width="52" height="52" alt="" />
+          <span>terminoxide</span>
+        </a>
+        <a class="language-link" href={paths[alternate]} lang={alternate} hreflang={alternate}>
+          {alternate === "es" ? "Español" : "English"}
+        </a>
+        <nav class="site-nav" aria-label={navigation.main}>
+          {sectionLinks.map(({ anchor, label }) => <a href={anchor}>{label}</a>)}
+          <a class="repository-link" href={repository}>GitHub <span class="link-arrow" aria-hidden="true"></span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="contenido" tabindex="-1">
+      <section class="hero" aria-labelledby="titular">
+        <div class="shell hero-copy">
+          <h1 id="titular"><span>{hero.heading[0]}</span> <span>{hero.heading[1]}</span></h1>
+          <p>{hero.tagline}</p>
+          <a class="primary-link" href="#inicio-rapido">{hero.action} <span class="link-arrow" aria-hidden="true"></span></a>
+        </div>
+        <figure class="atlas">
+          <AsciiTerrainWave width="100vw" height="100%" decorative>
+            <noscript slot="fallback">
+              <Image
+                src={atlas}
+                alt=""
+                class="atlas-fallback"
+                format="webp"
+                widths={[768, 1280, 1680, 2098]}
+                sizes="100vw"
+                quality={88}
+              />
+            </noscript>
+          </AsciiTerrainWave>
+          <figcaption class="sr-only">{hero.artwork}</figcaption>
+        </figure>
+      </section>
+
+      <section class="introduction shell" id="introduccion" aria-labelledby="intro-title">
+        <div class="section-heading">
+          <h2 id="intro-title">{features.heading}</h2>
+          <p>{features.intro}</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature feature-support">
+            <h3>{features.support}</h3>
+            <p>{features.licensing}</p>
+            <dl class="compatibility-list">
+              {terminologies.map(({ name, format }) => (
+                <div>
+                  <dt>{name}</dt>
+                  <dd>{format}</dd>
+                </div>
+              ))}
+            </dl>
+          </article>
+          <article class="feature feature-search">
+            <h3>{features.search}</h3>
+            <p>{features.searchDescription}</p>
+            <ol class="search-order">
+              <li>{features.exact}</li>
+              <li>{features.prefix}</li>
+              <li>{features.typo}</li>
+            </ol>
+          </article>
+          <article class="feature feature-index">
+            <h3>{features.index}</h3>
+            <p>{features.indexDescription}</p>
+            <p>{features.reindex}</p>
+          </article>
+          <article class="feature feature-api">
+            <h3>{features.api}</h3>
+            <p>{features.apiDescription}</p>
+            <p><a href={`${documentation}#serve-rest-and-grpc`} hreflang="en">{features.apiOperations}</a> · <a href={`${repository}/blob/master/proto/terminology.proto`}>{features.grpcSchema}</a></p>
+          </article>
+          <article class="feature feature-scope">
+            <h3>{features.scopes}</h3>
+            <p>{features.scopesDescription}</p>
+          </article>
+          <article class="feature feature-semantics">
+            <h3>{features.semantics}</h3>
+            <p>{features.snomed}</p>
+            <p>{features.conceptMaps}</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="benchmark" id="benchmark" aria-labelledby="benchmark-title">
+        <div class="shell benchmark-layout">
+          <div class="benchmark-overview">
+            <h2 id="benchmark-title">{navigation.benchmark}</h2>
+            <p class="section-context">{benchmark.index} v7 · {formatCount.format(589568)} {benchmark.concepts} · <time datetime={benchmarkDate}>{formatDate.format(new Date(benchmarkDate))}</time></p>
+            <p class="benchmark-note">{benchmark.intro}</p>
+          </div>
+          <div class="benchmark-data">
+            <h3>{benchmark.searchHeading}</h3>
+            <p class="benchmark-table-context">{benchmark.searchContext}</p>
+            <BenchmarkTable caption={benchmark.searchCaption} queryLabel={benchmark.query} locale={locale} rows={searchP95} scaleMax={1} />
+            <details class="methodology">
+              <summary>{benchmark.methodology}</summary>
+              <p>{benchmark.percentile}</p>
+              <p>{benchmark.lookups}</p>
+              <p>{benchmark.setup}</p>
+              <p>{benchmark.releases}</p>
+            </details>
+            <details class="methodology">
+              <summary>{benchmark.semanticHeading}</summary>
+              <p>{benchmark.semanticContext}</p>
+              <BenchmarkTable caption={benchmark.semanticCaption} queryLabel={benchmark.query} locale={locale} rows={semanticP95} />
+            </details>
+            <details class="methodology">
+              <summary>{benchmark.concurrentHeading}</summary>
+              <p>{benchmark.concurrentContext}</p>
+              <dl class="concurrent-results">
+                <div>
+                  <dt>{features.exact}</dt>
+                  <dd>{benchmark.concurrentExact}</dd>
+                </div>
+                <div>
+                  <dt>{features.typo}</dt>
+                  <dd>{benchmark.concurrentTypo}</dd>
+                </div>
+              </dl>
+              <p>{benchmark.recovery} <a href={`${repository}/blob/master/ROADMAP.md#validación-del-índice-v7`} hreflang="es">{benchmark.recoveryLink}</a>.</p>
+            </details>
+          </div>
+          <div class="benchmark-results">
+            <h3>{benchmark.results}</h3>
+            <dl>
+              <div>
+                <dt>{benchmark.belowTarget}</dt>
+                <dd>{benchmark.passingProfiles}</dd>
+              </div>
+              <div>
+                <dt>{benchmark.peakMemory}</dt>
+                <dd>{formatSize.format(31.97)} MB</dd>
+              </div>
+              <div>
+                <dt>{benchmark.disk}</dt>
+                <dd>{formatSize.format(298.17)} MB</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="quickstart" id="inicio-rapido" aria-labelledby="quickstart-title">
+        <div class="shell">
+          <div class="section-heading">
+            <h2 id="quickstart-title">{navigation.quickstart}</h2>
+            <p>{quickstart.intro}</p>
+          </div>
+          <ol class="quickstart-steps" role="list">
+            <li>
+              <h3>{quickstart.build}</h3>
+              <p id="build-context">{quickstart.buildContext}</p>
+              <CommandBlock command={buildCommand} label={quickstart.buildLabel} copyLabel={quickstart.copyBuild} describedBy="build-context" language={language} />
+            </li>
+            <li>
+              <h3>{quickstart.serve}</h3>
+              <p id="serve-context">{quickstart.serveContext}</p>
+              <CommandBlock command={serveCommand} label={quickstart.serveLabel} copyLabel={quickstart.copyServe} describedBy="serve-context" language={language} />
+            </li>
+            <li>
+              <h3>{quickstart.search}</h3>
+              <p id="search-context">{quickstart.searchContext}</p>
+              <CommandBlock command={searchCommand} label={quickstart.searchLabel} copyLabel={quickstart.copySearch} describedBy="search-context" language={language} />
+            </li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer" id="pie-de-pagina" aria-labelledby="footer-title">
+      <div class="shell footer-layout">
+        <FooterTermMark symbol={symbol} />
+        <div class="footer-index">
+          <h2 id="footer-title">terminoxide</h2>
+          <p>{hero.tagline}</p>
+          <nav class="footer-nav" aria-label={footer.navigation}>
+            <div class="footer-group">
+              <h3>{footer.onThisPage}</h3>
+              <ul>
+                {sectionLinks.map(({ anchor, label }) => <li><a href={anchor}>{label}</a></li>)}
+              </ul>
+            </div>
+            <div class="footer-group">
+              <h3>{footer.repository}</h3>
+              <ul>
+                <li><a href={repository}>{footer.code} <span class="link-arrow" aria-hidden="true"></span></a></li>
+                <li><a href={documentation} hreflang="en">{footer.documentation} <span class="link-arrow" aria-hidden="true"></span></a></li>
+                <li><a href={`${repository}/issues`}>{footer.issues} <span class="link-arrow" aria-hidden="true"></span></a></li>
+              </ul>
+            </div>
+          </nav>
+        </div>
+      </div>
+      <div class="shell footer-bottom">
+        <span>{footer.license} <a href={`${repository}/blob/master/LICENSE`}>Apache 2.0</a></span>
+        <a class="footer-top" href="#inicio">{footer.top} <span class="link-arrow" aria-hidden="true"></span></a>
+      </div>
+    </footer>
+  </body>
+</html>
