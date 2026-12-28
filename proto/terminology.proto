@@ -1,0 +1,218 @@
+syntax = "proto3";
+
+package terminoxide.v1;
+
+service TerminologyService {
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc Lookup(LookupRequest) returns (LookupResponse);
+  rpc ScopedSearch(ScopedSearchRequest) returns (ScopedSearchResponse);
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  rpc Translate(TranslateRequest) returns (TranslateResponse);
+  rpc SnomedStatus(SnomedRequest) returns (SnomedStatusResponse);
+  rpc MedicineDetails(SnomedRequest) returns (MedicineDetailsResponse);
+  rpc ClassifyIcd10(SnomedRequest) returns (ClassificationResponse);
+}
+
+enum CodeSystem {
+  CODE_SYSTEM_UNSPECIFIED = 0;
+  CODE_SYSTEM_SNOMED_CT = 1;
+  CODE_SYSTEM_LOINC = 2;
+  CODE_SYSTEM_ICD_10 = 3;
+  CODE_SYSTEM_ICD_11 = 4;
+}
+
+message Designation {
+  string value = 1;
+  optional string language = 2;  // BCP 47 language tag.
+}
+
+message Concept {
+  CodeSystem system = 1;
+  string code = 2;
+  string display = 3;
+  repeated Designation designations = 4;
+  string display_language = 5;  // Actual language, including fallback.
+}
+
+message SearchRequest {
+  string query = 1;
+  CodeSystem system = 2;  // UNSPECIFIED searches all loaded code systems.
+  optional uint32 limit = 3;
+  optional string language = 4;  // Preferred display language. Defaults to en.
+}
+
+message SearchResponse {
+  repeated Concept concepts = 1;  // Ordered by descending relevance.
+}
+
+message LookupRequest {
+  CodeSystem system = 1;  // A specific code system is required.
+  string code = 2;
+  optional string language = 3;  // Preferred display language. Defaults to en.
+  optional string version = 4;  // Requires this exact release when supplied.
+}
+
+message LookupResponse {
+  Concept concept = 1;
+}
+
+message SnomedRequest {
+  string code = 1;
+  optional string version = 2;  // Effective date (YYYY-MM-DD).
+  optional string language = 3;  // Defaults to es-AR.
+}
+
+message ScopedSearchRequest {
+  string scope = 1;
+  optional string query = 2;
+  optional string version = 3;
+  optional uint32 offset = 4;
+  optional uint32 limit = 5;
+  optional string language = 6;
+  optional bool include_total = 7;
+}
+
+message ScopedSearchResponse {
+  string version = 1;
+  uint32 offset = 2;
+  optional uint64 total = 3;
+  repeated Concept concepts = 4;
+}
+
+message ValidateRequest {
+  CodeSystem system = 1;
+  string code = 2;
+  optional string version = 3;
+  optional string scope = 4;
+  optional string display = 5;
+  optional string language = 6;
+}
+
+enum ValidationStatus {
+  VALIDATION_STATUS_UNSPECIFIED = 0;
+  VALIDATION_STATUS_VALID = 1;
+  VALIDATION_STATUS_UNKNOWN_CODE = 2;
+  VALIDATION_STATUS_INACTIVE_CODE = 3;
+  VALIDATION_STATUS_OUTSIDE_SCOPE = 4;
+  VALIDATION_STATUS_DISPLAY_MISMATCH = 5;
+}
+
+message ValidateResponse {
+  ValidationStatus status = 1;
+  optional string version = 2;
+  Concept concept = 3;
+}
+
+message TranslateRequest {
+  string url = 1;
+  string version = 2;
+  CodeSystem system = 3;
+  string source_version = 4;
+  string code = 5;
+  optional string language = 6;
+}
+
+message TranslateResponse {
+  ClassificationStatus status = 1;
+  string url = 2;
+  string version = 3;
+  string source_version = 4;
+  string target_version = 5;
+  Concept concept = 6;
+  optional string equivalence = 7;
+}
+
+message HistoricalAssociation {
+  uint64 refset = 1;
+  uint64 target = 2;
+}
+
+message SnomedStatusResponse {
+  string code = 1;
+  string version = 2;
+  bool active = 3;
+  Concept concept = 4;
+  repeated HistoricalAssociation associations = 5;
+}
+
+message CodedTerm {
+  string code = 1;
+  string display = 2;
+}
+
+message Quantity {
+  string value = 1;  // Exact decimal representation.
+  CodedTerm unit = 2;
+}
+
+message QuantityDetails {
+  optional string value = 1;
+  CodedTerm unit = 2;
+}
+
+message Strength {
+  Quantity numerator = 1;
+  Quantity denominator = 2;
+}
+
+message MedicineIngredient {
+  CodedTerm ingredient = 1;
+  Strength strength = 2;
+  QuantityDetails numerator_details = 3;
+  QuantityDetails denominator_details = 4;
+}
+
+message MedicineComponent {
+  CodedTerm product = 1;
+  uint32 relationship_group = 2;
+  QuantityDetails package_details = 3;
+  QuantityDetails unit_size_details = 4;
+  CodedTerm pharmaceutical_form = 5;
+  repeated MedicineIngredient ingredients = 6;
+}
+
+message MedicineDetailsResponse {
+  Concept concept = 1;
+  string version = 2;
+  CodedTerm brand = 3;
+  CodedTerm supplier = 4;
+  CodedTerm pharmaceutical_form = 5;
+  Quantity package = 6;
+  Quantity unit_size = 7;
+  optional string generic_name = 8;
+  optional string strength = 9;
+  optional string presentation = 10;
+  repeated MedicineIngredient ingredients = 11;
+  repeated string missing_fields = 12;
+  QuantityDetails package_details = 13;
+  QuantityDetails unit_size_details = 14;
+  repeated MedicineComponent components = 15;
+}
+
+enum ClassificationStatus {
+  CLASSIFICATION_STATUS_UNSPECIFIED = 0;
+  CLASSIFICATION_STATUS_MAPPED = 1;
+  CLASSIFICATION_STATUS_UNMAPPED = 2;
+  CLASSIFICATION_STATUS_REQUIRES_REVIEW = 3;
+}
+
+message MapRule {
+  string member_id = 1;
+  string effective_time = 2;
+  uint32 group = 3;
+  uint32 priority = 4;
+  string rule = 5;
+  string advice = 6;
+  string target = 7;
+  uint64 correlation_id = 8;
+  uint64 category_id = 9;
+}
+
+message ClassificationResponse {
+  ClassificationStatus status = 1;
+  string source_version = 2;
+  string target_version = 3;
+  string refset = 4;
+  repeated Concept concepts = 5;
+  repeated MapRule rules = 6;
+}

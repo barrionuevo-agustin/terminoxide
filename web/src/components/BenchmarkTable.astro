@@ -1,0 +1,39 @@
+---
+interface Props {
+  caption: string;
+  rows: { query: string; rest: number; grpc: number }[];
+  scaleMax?: number;
+}
+
+const { caption, rows, scaleMax } = Astro.props;
+const formatLatency = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
+});
+---
+
+<table>
+  <caption class="sr-only">{caption}</caption>
+  <thead>
+    <tr>
+      <th scope="col">Consulta</th>
+      <th scope="col">REST (ms)</th>
+      <th scope="col">gRPC (ms)</th>
+    </tr>
+  </thead>
+  <tbody>
+    {rows.map(({ query, rest, grpc }) => (
+      <tr>
+        <th scope="row">{query}</th>
+        {[rest, grpc].map((latency) => (
+          <td class="benchmark-value">
+            {formatLatency.format(latency)}
+            {scaleMax && (
+              <span class="scale-track" style={`--magnitude: ${Math.min(latency / scaleMax, 1) * 100}%`} aria-hidden="true"></span>
+            )}
+          </td>
+        ))}
+      </tr>
+    ))}
+  </tbody>
+</table>

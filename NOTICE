@@ -1,0 +1,22 @@
+Terminoxide
+
+The Apache License, Version 2.0 applies to the Terminoxide source code.
+Terminology releases are supplied by users under their respective terms.
+This repository contains no third-party terminology releases.
+
+SNOMED® and SNOMED CT® are registered trademarks of the International
+Health Terminology Standards Development Organisation, trading as
+SNOMED International.
+https://www.snomed.org/get-snomed
+
+LOINC® is a registered United States trademark of Regenstrief Institute, Inc.
+https://loinc.org/license/
+
+ICD-10 and ICD-11 are classifications of the World Health Organization (WHO).
+The WHO name and emblem are reserved to WHO.
+https://www.who.int/about/policies/publishing/copyright
+https://www.who.int/publications/m/item/icd-11-terms-of-use-and-license-agreement
+
+Terminoxide is an independent project. References to these names identify
+source terminologies and imply no affiliation, sponsorship, or endorsement
+by SNOMED International, Regenstrief Institute, Inc., or WHO.

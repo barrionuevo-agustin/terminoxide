@@ -4,35 +4,43 @@ import "@fontsource-variable/inter";
 import atlas from "../assets/atlas-terminos.webp";
 import symbol from "../assets/simbolo.svg?url";
 import AsciiTerrainWave from "../components/AsciiTerrainWave.astro";
+import BenchmarkTable from "../components/BenchmarkTable.astro";
 import CommandBlock from "../components/CommandBlock.astro";
 import FooterTermMark from "../components/FooterTermMark.astro";
 import "../styles/global.css";
 
 const repository = "https://github.com/barrionuevo-agustin/terminoxide";
+const documentation = `${repository}/blob/master/README.md`;
 const title = "Terminoxide — El índice del lenguaje clínico";
-const description = "Motor de terminología clínica de código abierto en Rust. Indexa LOINC, SNOMED CT RF2 y CIE-10 y consulta por código o término a través de REST y gRPC.";
+const description = "Motor de terminología clínica de código abierto en Rust para LOINC, SNOMED CT RF2, CIE-10 y CIE-11 MMS. Busca términos, valida códigos y resuelve mapeos por REST y gRPC.";
 const terminologies = [
-  { name: "LOINC", format: "CSV, ZIP o directorio del release", available: true },
-  { name: "SNOMED CT", format: "Edición completa RF2 Snapshot", available: true },
-  { name: "CIE-10", format: "CodeSystem completo en FHIR R4 (JSON)", available: true },
-  { name: "CIE-11", format: "Paquete versionado", available: false },
+  { name: "LOINC", format: "Loinc.csv, ZIP oficial o edición descomprimida" },
+  { name: "SNOMED CT", format: "Edición completa RF2 Snapshot, en ZIP o descomprimida" },
+  { name: "CIE-10", format: "CodeSystem FHIR R4 completo y versionado (JSON)" },
+  { name: "CIE-11 MMS", format: "CodeSystem FHIR R4 completo y versionado (JSON)" },
 ];
-const measurements = [
-  { query: "Lookup por código", latency: 0.0027 },
-  { query: "Búsqueda exacta", latency: 0.0127 },
-  { query: "Cascada con errata", latency: 0.7955 },
-  { query: "Cascada con prefijo", latency: 1.0644 },
-  { query: "Cascada exacta", latency: 3.5386 },
+const searchP95 = [
+  { query: "Término exacto", rest: 0.4666, grpc: 0.5028 },
+  { query: "Prefijo", rest: 0.2700, grpc: 0.3359 },
+  { query: "Término con errata", rest: 0.3068, grpc: 0.3885 },
 ];
-const scaleMax = Math.ceil(Math.max(...measurements.map(({ latency }) => latency)));
-const scaleTicks = [0, .25, .5, .75, 1].map((fraction) => fraction * scaleMax);
-const formatTick = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
-const formatLatency = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const semanticP95 = [
+  { query: "Búsqueda exacta por ámbito", rest: 0.8433, grpc: 0.6826 },
+  { query: "Búsqueda por ámbito con errata", rest: 0.7752, grpc: 0.5203 },
+  { query: "Búsqueda por ámbito con errata en término corto", rest: 0.6661, grpc: 0.5594 },
+  { query: "Búsqueda por ámbito con conteo total", rest: 0.8197, grpc: 0.6489 },
+  { query: "Validación de código", rest: 0.2426, grpc: 0.2274 },
+  { query: "Detalle de medicamento", rest: 0.3608, grpc: 0.2692 },
+  { query: "Detalle de envase multicomponente", rest: 0.3998, grpc: 0.3181 },
+  { query: "Clasificación CIE-10 con equivalencia", rest: 0.2590, grpc: 0.2082 },
+  { query: "Clasificación CIE-10 que requiere revisión", rest: 0.2445, grpc: 0.2010 },
+  { query: "Estado de concepto inactivo", rest: 0.2091, grpc: 0.1859 },
+];
 const buildCommand = [
   "cargo run --release \\",
   "  -p terminoxide-cli -- build \\",
   "  --source loinc \\",
-  "  --input ./Loinc_2.83.zip \\",
+  "  --input ./releases/Loinc_2.83.zip \\",
   "  --index ./target/loinc-index",
 ].join("\n");
 const serveCommand = [
@@ -42,6 +50,7 @@ const serveCommand = [
   "  --rest-bind 127.0.0.1:8080 \\",
   "  --grpc-bind 127.0.0.1:50051",
 ].join("\n");
+const searchCommand = "curl 'http://127.0.0.1:8080/v1/search?query=glucosa&system=loinc&language=es-419&limit=5'";
 ---
 
 <!doctype html>
@@ -104,27 +113,24 @@ const serveCommand = [
       <section class="introduction shell" id="introduccion" aria-labelledby="intro-title">
         <div class="section-heading">
           <h2 id="intro-title">Qué es Terminoxide</h2>
-          <p>Crea un índice con tus archivos de terminología clínica y consulta por código o por término desde tu propia infraestructura.</p>
+          <p>Combina tus archivos de terminología clínica en un índice y sirve búsquedas, validaciones y mapeos desde tu propia infraestructura.</p>
         </div>
         <div class="feature-grid">
           <article class="feature feature-support">
             <h3>Terminologías compatibles</h3>
             <p>Usa tus archivos de terminología de acuerdo con sus licencias.</p>
             <dl class="compatibility-list">
-              {terminologies.map(({ name, format, available }) => (
+              {terminologies.map(({ name, format }) => (
                 <div>
                   <dt>{name}</dt>
                   <dd>{format}</dd>
-                  <dd class:list={["support-state", { "support-current": available }]}>
-                    {available ? "Disponible" : "Planificado"}
-                  </dd>
                 </div>
               ))}
             </dl>
           </article>
           <article class="feature feature-search">
             <h3>Búsqueda tolerante a errores</h3>
-            <p>Busca en inglés y español sin preocuparte por las mayúsculas o las tildes. Los resultados se ordenan por tipo de coincidencia.</p>
+            <p>Busca en inglés y español con normalización de mayúsculas y tildes. Puedes consultar todos los sistemas del índice o filtrar antes de ordenar los resultados.</p>
             <ol class="search-order">
               <li>Término exacto</li>
               <li>Prefijo</li>
@@ -133,20 +139,22 @@ const serveCommand = [
           </article>
           <article class="feature feature-index">
             <h3>Un índice, varias fuentes</h3>
-            <p>Combina varias terminologías en un índice inmutable. El manifiesto registra el origen y la versión de cada una. El motor abre el índice en solo lectura con <code>mmap</code>.</p>
-            <ol class="index-flow" role="list" aria-label="Recorrido de los datos">
-              <li>Archivos locales</li>
-              <li>Índice en disco</li>
-              <li>Consulta</li>
-            </ol>
+            <p>El manifiesto registra el origen, la versión disponible y el conteo de cada fuente. El motor abre el índice inmutable en solo lectura con <code>mmap</code>.</p>
+            <p><code>reindex</code> genera una copia en el formato actual y permite añadir datos semánticos, ámbitos y mapeos.</p>
           </article>
           <article class="feature feature-api">
             <h3>REST y gRPC</h3>
-            <p>Ambas interfaces comparten el mismo motor. Usa <code>Lookup</code> para consultar un código o <code>Search</code> para buscar términos y filtrar por sistema. Puedes elegir el idioma del resultado.</p>
-            <dl class="protocols">
-              <div><dt>REST</dt><dd>JSON</dd></div>
-              <div><dt>gRPC</dt><dd>Protobuf</dd></div>
-            </dl>
+            <p>REST con JSON y gRPC con Protobuf comparten el mismo motor. Puedes solicitar un idioma de respuesta y exigir una versión concreta de la edición al consultar por código.</p>
+            <p><a href={`${documentation}#serve-rest-and-grpc`}>Operaciones de la API</a> · <a href={`${repository}/blob/master/proto/terminology.proto`}>Esquema gRPC</a></p>
+          </article>
+          <article class="feature feature-scope">
+            <h3>Ámbitos y validación</h3>
+            <p>Delimita tus búsquedas con listas de códigos, descendientes inferidos, refsets RF2 o ValueSets explícitos de FHIR R4. Puedes paginar los resultados, pedir el total exacto y validar la pertenencia de un código al ámbito.</p>
+          </article>
+          <article class="feature feature-semantics">
+            <h3>Semántica y mapeos</h3>
+            <p>Consulta el estado y las asociaciones históricas de SNOMED CT, el detalle de medicamentos comerciales argentinos y la clasificación a CIE-10 mediante reglas RF2.</p>
+            <p>Importa ConceptMaps FHIR R4 para traducir códigos entre ediciones específicas, en la dirección definida por el mapa.</p>
           </article>
         </div>
       </section>
@@ -155,50 +163,55 @@ const serveCommand = [
         <div class="shell benchmark-layout">
           <div class="benchmark-overview">
             <h2 id="benchmark-title">Benchmark</h2>
-            <p class="section-context">Motor local · LOINC 2.83 · 112.405 conceptos</p>
-            <p class="benchmark-note">El p95 indica cuánto tardó, como máximo, el 95 % de las consultas de cada tipo.</p>
+            <p class="section-context">Índice v7 · 589.568 conceptos · <time datetime="2026-12-28">28 dic 2026</time></p>
+            <p class="benchmark-note">Mediciones locales de extremo a extremo con SNOMED CT Argentina, LOINC, CIE-10 y CIE-11 MMS.</p>
           </div>
           <div class="benchmark-data">
-            <table role="table">
-              <caption class="sr-only">Latencia p95 por tipo de consulta del motor local</caption>
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th scope="col" role="columnheader">Consulta</th>
-                  <th scope="col" class="benchmark-scale" aria-hidden="true">
-                    <span class="scale-label">
-                      {scaleTicks.map((tick) => <span>{formatTick.format(tick)}{tick === scaleMax ? " ms" : ""}</span>)}
-                    </span>
-                  </th>
-                  <th scope="col" role="columnheader">Latencia p95</th>
-                </tr>
-              </thead>
-              <tbody role="rowgroup">
-                {measurements.map(({ query, latency }) => (
-                  <tr role="row">
-                    <th scope="row" role="rowheader">{query}</th>
-                    <td class="benchmark-scale" aria-hidden="true">
-                      <span class="scale-track" style={`--magnitude: ${latency / scaleMax * 100}%`}></span>
-                    </td>
-                    <td class="benchmark-value" role="cell">{formatLatency.format(latency)} <span class="benchmark-unit">ms</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <h3>Latencia p95 de búsqueda</h3>
+            <p class="benchmark-table-context">Consultas en español LATAM sin filtro por sistema. Las barras tienen una escala de 0 a 1 ms.</p>
+            <BenchmarkTable caption="Latencia p95 de búsqueda sin filtro" rows={searchP95} scaleMax={1} />
             <details class="methodology">
-              <summary>Metodología del benchmark</summary>
-              <p>Prueba en Windows con un AMD Ryzen AI Max+ 392 y compilación en modo <code>release</code>. Por cada grupo se usaron cinco entradas distintas, 100 consultas de calentamiento y 1.000 mediciones. Se ejecutó una consulta a la vez y se pidieron hasta diez resultados por búsqueda.</p>
+              <summary>Consultas por código y metodología</summary>
+              <p>El p95 es el tiempo dentro del cual se completó el 95 % de las consultas de cada perfil.</p>
+              <p>Entre los seis perfiles de consulta por código, el p95 fue de 0,0871 a 0,1249 ms en REST y de 0,1375 a 0,1895 ms en gRPC.</p>
+              <p>La corrida de búsqueda usó una compilación <code>release</code> en Windows. Ambos servicios estuvieron activos, con conexiones persistentes por loopback, una solicitud en vuelo y hasta diez resultados por búsqueda. Se hicieron 100 consultas de calentamiento y 1.000 mediciones por perfil y transporte. Cada perfil sin filtro usó 20 entradas distintas.</p>
+              <p>El índice incluye SNOMED CT Argentina 2025-08-20, LOINC 2.83, CIE-10 <code>2016-who-tabular-es-deis-2026-08</code> y CIE-11 MMS 2026-01 en español.</p>
+            </details>
+            <details class="methodology">
+              <summary>Latencia p95 de operaciones semánticas</summary>
+              <p>Corrida independiente con el mismo índice. Una solicitud en vuelo, 100 consultas de calentamiento y 1.000 mediciones por operación y transporte. Las búsquedas por ámbito se limitaron a diez resultados.</p>
+              <BenchmarkTable caption="Latencia p95 de operaciones semánticas" rows={semanticP95} />
+            </details>
+            <details class="methodology">
+              <summary>Búsqueda por ámbito con cuatro clientes</summary>
+              <p>Rango de p95 en tres corridas, con cuatro clientes concurrentes por transporte y 2.000 mediciones por consulta y corrida. Las búsquedas se hicieron en el ámbito de condiciones, en español de Argentina.</p>
+              <dl class="concurrent-results">
+                <div>
+                  <dt>Término exacto</dt>
+                  <dd>0,7324–0,9074 ms en REST y 0,8809–0,9506 ms en gRPC.</dd>
+                </div>
+                <div>
+                  <dt>Término con errata</dt>
+                  <dd>0,6218–0,7754 ms en REST y 0,7355–0,8371 ms en gRPC.</dd>
+                </div>
+              </dl>
+              <p>En una prueba independiente tras restaurar el índice v7, la búsqueda exacta por ámbito alcanzó 1,0762 ms en REST y 0,7403 ms en gRPC. <a href={`${repository}/blob/master/ROADMAP.md#validación-del-índice-v7`}>Ver el protocolo y los resultados de la restauración</a>.</p>
             </details>
           </div>
-          <div class="performance-goals">
-            <h3>Objetivos de rendimiento</h3>
+          <div class="benchmark-results">
+            <h3>Resultados de la corrida de búsqueda</h3>
             <dl>
               <div>
-                <dt>Latencia p95 por transporte</dt>
-                <dd>&lt;1 ms</dd>
+                <dt>Perfiles de búsqueda con p95 &lt; 1 ms en ambos transportes</dt>
+                <dd>21 de 21</dd>
               </div>
               <div>
                 <dt>Memoria residente pico</dt>
-                <dd>&lt;150 MB</dd>
+                <dd>31,97 MB</dd>
+              </div>
+              <div>
+                <dt>Índice en disco</dt>
+                <dd>298,17 MB</dd>
               </div>
             </dl>
           </div>
@@ -209,18 +222,23 @@ const serveCommand = [
         <div class="shell">
           <div class="section-heading">
             <h2 id="quickstart-title">Inicio rápido</h2>
-            <p>Con Rust estable y un ZIP local de LOINC, crea tu primer índice y ponlo a disposición de REST y gRPC.</p>
+            <p>Con Rust estable y un ZIP oficial de LOINC, crea un índice local, inicia el servidor y ejecuta una búsqueda.</p>
           </div>
           <ol class="quickstart-steps" role="list">
             <li>
               <h3>Construir el índice</h3>
-              <p id="build-context">Ejecuta el comando desde la raíz del repositorio. Usa la ruta de tu ZIP y un directorio de salida nuevo.</p>
+              <p id="build-context">Desde la raíz del repositorio, indica la ruta de tu ZIP y un directorio de salida nuevo.</p>
               <CommandBlock command={buildCommand} label="Comando para crear el índice" copyLabel="Copiar comando de creación" describedBy="build-context" />
             </li>
             <li>
               <h3>Iniciar el servidor</h3>
               <p id="serve-context">Con el índice creado, inicia ambos servicios en la interfaz local.</p>
               <CommandBlock command={serveCommand} label="Comando para iniciar REST y gRPC" copyLabel="Copiar comando del servidor" describedBy="serve-context" />
+            </li>
+            <li>
+              <h3>Buscar un término</h3>
+              <p id="search-context">Desde otra terminal, consulta REST para obtener hasta cinco resultados con etiqueta en español LATAM.</p>
+              <CommandBlock command={searchCommand} label="Consulta REST de ejemplo" copyLabel="Copiar consulta REST" describedBy="search-context" />
             </li>
           </ol>
         </div>
@@ -246,6 +264,7 @@ const serveCommand = [
               <h3>Repositorio</h3>
               <ul>
                 <li><a href={repository}>Código en GitHub <span class="link-arrow" aria-hidden="true"></span></a></li>
+                <li><a href={documentation}>Documentación <span class="link-arrow" aria-hidden="true"></span></a></li>
                 <li><a href={`${repository}/issues`}>Incidencias <span class="link-arrow" aria-hidden="true"></span></a></li>
               </ul>
             </div>

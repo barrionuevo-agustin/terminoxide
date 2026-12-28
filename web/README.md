@@ -14,7 +14,18 @@ npm --prefix web run build
 npm --prefix web run preview
 ```
 
-El sitio compilado queda en `web/dist/`. Las cifras de latencia p95 proceden de la [validación del hito 2](../ROADMAP.md#validación-del-hito-2).
+El sitio compilado queda en `web/dist/`.
+
+## Fuentes del benchmark
+
+Las mediciones del 28 de diciembre de 2026 usaron el índice v7 de `target/replacement-pinned/snapshot/` con 589.568 conceptos. Los informes locales se guardan bajo `target/`.
+
+- `h5/follow-up/h4-pinned/isolated.json` contiene los 21 perfiles de búsqueda y seis perfiles de consulta por código. La página muestra las búsquedas sin filtro y el rango de p95 por transporte para las consultas por código. El pico de memoria de esa corrida consta en el archivo compañero `isolated-process.json`.
+- `replacement-pinned/semantic-after-lookup.json` contiene las mediciones de operaciones semánticas y el tamaño en disco del índice.
+- `replacement-pinned/measure-lookup-pinning.json` contiene las pruebas de búsqueda por ámbito con cuatro clientes. La página usa el mínimo y el máximo de los p95 de las tres corridas con el binario final (`variant: "after"`) y toma la latencia de REST hasta completar la decodificación.
+- `replacement-pinned/rollback-verification.json` registra los reinicios v7 → v6 → v7 y una medición independiente de búsqueda por ámbito con cuatro clientes al restaurar v7.
+
+La [validación del índice v7](../ROADMAP.md#validación-del-índice-v7) reúne las ediciones, la metodología y los resultados de las corridas.
 
 ## Arte del hero
 
