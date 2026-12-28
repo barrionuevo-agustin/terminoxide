@@ -1,0 +1,136 @@
+---
+interface Props {
+  command: string;
+  label: string;
+  copyLabel: string;
+  describedBy: string;
+}
+
+const { command, label, copyLabel, describedBy } = Astro.props;
+
+function tokenStyle(token: string, index: number) {
+  if (index === 0) return "code-program";
+  if (token === "\\" || token === "--") return "code-syntax";
+  if (token.startsWith("-")) return "code-option";
+  if (token.startsWith("./") || /^\d+(?:\.\d+){3}:\d+$/.test(token)) return "code-value";
+}
+
+const tokens = command.split(/(\s+)/).map((text, index) => ({ text, style: tokenStyle(text, index) }));
+---
+
+<div class="command" data-command>
+  <div class="command-toolbar">
+    <span class="command-language"><span class="terminal-icon" aria-hidden="true"></span>Bash</span>
+    <button type="button" class="copy-button" aria-label={copyLabel} hidden>Copiar</button>
+  </div>
+  <pre tabindex="0" aria-label={label} aria-describedby={describedBy}><code>{tokens.map(({ text, style }) => style ? <span class={style}>{text}</span> : text)}</code></pre>
+  <span class="sr-only" role="status"></span>
+</div>
+
+<style>
+  .command {
+    grid-column: 1 / -1;
+    align-self: stretch;
+    min-width: 0;
+    margin-top: .4rem;
+    border: 1px solid color-mix(in srgb, var(--line-on-dark) 55%, var(--carbon));
+    background: #141414;
+    color: var(--paper);
+    color-scheme: dark;
+  }
+
+  .command-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    min-height: 2.65rem;
+    padding: .3rem .65rem .3rem clamp(.85rem, 1.65vw, 1.3rem);
+    border-bottom: 1px solid color-mix(in srgb, var(--line-on-dark) 55%, var(--carbon));
+    background: #1c1c1c;
+  }
+
+  .command-language {
+    display: inline-flex;
+    align-items: center;
+    gap: .55rem;
+    color: var(--muted-on-dark);
+    font: 560 .82rem/1.2 var(--mono);
+  }
+
+  .terminal-icon {
+    position: relative;
+    width: 1rem;
+    height: .78rem;
+    border: 1px solid currentColor;
+  }
+
+  .terminal-icon::before {
+    position: absolute;
+    top: .18rem;
+    left: .15rem;
+    width: .22rem;
+    height: .22rem;
+    border-top: 1px solid currentColor;
+    border-right: 1px solid currentColor;
+    transform: rotate(45deg);
+    content: "";
+  }
+
+  .terminal-icon::after {
+    position: absolute;
+    right: .12rem;
+    bottom: .17rem;
+    width: .23rem;
+    border-bottom: 1px solid currentColor;
+    content: "";
+  }
+
+  .copy-button {
+    align-items: center;
+    justify-content: center;
+    gap: .42rem;
+    min-width: 5.85rem;
+    min-height: 2.25rem;
+    padding: .2rem .55rem;
+    border: 1px solid var(--line-on-dark);
+    background: transparent;
+    color: var(--paper);
+    font: 610 .82rem/1.3 var(--font);
+    cursor: pointer;
+  }
+
+  .copy-button:not([hidden]) { display: inline-flex; }
+
+  .copy-button:hover {
+    border-color: var(--paper);
+    background: #262626;
+  }
+
+  .copy-button::before {
+    width: .49rem;
+    height: .57rem;
+    flex-shrink: 0;
+    border: 1px solid currentColor;
+    box-shadow: .14rem -.13rem 0 -.06rem currentColor;
+    content: "";
+  }
+
+  pre {
+    margin: 0;
+    padding: .95rem clamp(.75rem, 1.65vw, 1.3rem) 1.05rem;
+    overflow: auto;
+    scrollbar-color: var(--line-on-dark) transparent;
+    font: 510 clamp(.875rem, 1.37vw, 1.02rem)/1.62 var(--mono);
+  }
+
+  pre:focus-visible { outline-offset: -3px; }
+  .code-program { font-weight: 720; }
+  .code-syntax { color: var(--muted-on-dark); }
+  .code-option { color: var(--teal-light); }
+  .code-value { color: #ffcfaa; }
+
+  @media (pointer: coarse) {
+    .copy-button { min-height: 2.75rem; }
+  }
+</style>

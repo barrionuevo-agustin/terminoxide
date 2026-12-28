@@ -1,0 +1,172 @@
+---
+interface Props {
+  symbol: string;
+}
+
+const { symbol } = Astro.props;
+---
+
+<footer-term-mark
+  class="footer-emblem"
+  style={`--footer-symbol: url("${symbol}")`}
+  aria-hidden="true"
+>
+  <canvas></canvas>
+</footer-term-mark>
+
+<script>
+  import { gsap } from "gsap";
+  import { clinicalTermGroups } from "../data/clinicalTerms";
+
+  interface Row {
+    tape: string;
+    period: number;
+    y: number;
+    speed: number;
+  }
+
+  class FooterTermMark extends HTMLElement {
+    private cleanup?: () => void;
+
+    connectedCallback() {
+      if (this.cleanup) return;
+      const canvas = this.querySelector("canvas");
+      const context = canvas?.getContext("2d");
+      if (!canvas || !context) return;
+
+      const listeners = new AbortController();
+      const options = { signal: listeners.signal };
+      const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      let width = 0;
+      let height = 0;
+      let ratio = 0;
+      let advance = 0;
+      let count = 0;
+      let elapsed = 0;
+      let nextFrame = 0;
+      let rows: Row[] = [];
+      let visible = false;
+      let swapping = false;
+      let running = false;
+
+      const draw = () => {
+        if (!rows.length) return;
+        context.clearRect(0, 0, width, height);
+        context.fillStyle = "#f97316";
+
+        rows.forEach(({ tape, period, y, speed }, index) => {
+          const distance = elapsed * speed + index * advance * 2.73;
+          const indexShift = Math.floor(distance / advance);
+          const from = (period - (indexShift + 1) % period) % period;
+          context.globalAlpha = 0.88 + index % 3 * 0.06;
+          context.fillText(tape.slice(from, from + count), distance % advance - advance, y);
+        });
+      };
+
+      const resize = () => {
+        const nextWidth = this.clientWidth;
+        const nextHeight = this.clientHeight;
+        const nextRatio = Math.min(window.devicePixelRatio || 1, 2);
+        if (!nextWidth || !nextHeight || (width === nextWidth && height === nextHeight && ratio === nextRatio)) return;
+
+        width = nextWidth;
+        height = nextHeight;
+        ratio = nextRatio;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+
+        const size = gsap.utils.clamp(7.5, 10, width * 0.022);
+        const line = size * 0.94;
+        context.font = `700 ${size}px Consolas, monospace`;
+        context.textBaseline = "middle";
+        advance = context.measureText("M").width;
+        count = Math.ceil(width / advance) + 2;
+        rows = Array.from({ length: Math.ceil(height / line) }, (_, index) => {
+          const loop = clinicalTermGroups[index % clinicalTermGroups.length].join(" ") + " ";
+          return {
+            tape: loop.repeat(Math.ceil(count / loop.length) + 1),
+            period: loop.length,
+            y: (index + 0.5) * line,
+            speed: width * (0.058 + index % 5 * 0.006),
+          };
+        });
+
+        draw();
+      };
+
+      const tick: gsap.TickerCallback = (time, delta) => {
+        elapsed += Math.min(delta, 50) / 1000;
+        const now = time * 1000;
+        if (now + 0.85 < nextFrame) return;
+        nextFrame = Math.max(now, nextFrame + 1000 / 60);
+        draw();
+      };
+
+      const syncPlayback = () => {
+        const shouldRun = visible && !swapping && !document.hidden && !motion.matches;
+        if (running === shouldRun) return;
+        running = shouldRun;
+        if (running) {
+          nextFrame = 0;
+          gsap.ticker.add(tick);
+        } else {
+          gsap.ticker.remove(tick);
+        }
+      };
+
+      const fit = new ResizeObserver(resize);
+      fit.observe(this);
+      const visibility = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        syncPlayback();
+      });
+      visibility.observe(this);
+      window.addEventListener("resize", resize, options);
+      motion.addEventListener("change", syncPlayback, options);
+      document.addEventListener("visibilitychange", syncPlayback, options);
+      document.addEventListener("astro:before-swap", () => {
+        swapping = true;
+        syncPlayback();
+      }, options);
+      document.addEventListener("astro:page-load", () => {
+        swapping = false;
+        syncPlayback();
+      }, options);
+
+      resize();
+      this.cleanup = () => {
+        fit.disconnect();
+        visibility.disconnect();
+        listeners.abort();
+        gsap.ticker.remove(tick);
+      };
+    }
+
+    disconnectedCallback() {
+      this.cleanup?.();
+      this.cleanup = undefined;
+    }
+  }
+
+  if (!customElements.get("footer-term-mark")) {
+    customElements.define("footer-term-mark", FooterTermMark);
+  }
+</script>
+
+<style>
+  footer-term-mark {
+    position: relative;
+    display: block;
+    mask: var(--footer-symbol) center / contain no-repeat;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+</style>

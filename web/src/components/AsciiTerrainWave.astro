@@ -1,0 +1,421 @@
+---
+interface Props {
+  height?: string | number;
+  width?: string;
+  label?: string;
+  decorative?: boolean;
+}
+
+const {
+  height = "clamp(20rem, 40vw, 42rem)",
+  width = "100%",
+  label = "Un mar de caracteres atraviesa un escáner naranja fijo y se ordena en filas de términos clínicos.",
+  decorative = false,
+} = Astro.props;
+const cssHeight = typeof height === "number" ? `${height}px` : height;
+---
+
+<ascii-terrain-wave style={`--terrain-height: ${cssHeight}; --terrain-width: ${width}`}>
+  <canvas
+    role={decorative ? undefined : "img"}
+    aria-label={decorative ? undefined : label}
+    aria-hidden={decorative ? "true" : undefined}
+  ></canvas>
+  <slot name="fallback" />
+</ascii-terrain-wave>
+
+<script>
+  import { gsap } from "gsap";
+  import { clinicalTermGroups } from "../data/clinicalTerms";
+
+  const glyphs = Array.from("αβΔε038BR..·:·");
+  const fontSizes = [6, 7, 8, 9, 10, 12, 14];
+  const frameInterval = 1000 / 60;
+  const scannerPosition = 0.76;
+  const scannerColor = "#ff5500";
+  const clamp = gsap.utils.clamp;
+  const littleEndian = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+  const black = littleEndian ? 0xff000000 : 0x000000ff;
+  const palette = Uint32Array.from({ length: 256 }, (_, value) => {
+    const gray = value * 0x010101;
+    return black | (littleEndian ? gray : gray << 8);
+  });
+
+  interface Row {
+    depth: number;
+    perspective: number;
+    step: number;
+    speed: number;
+    font: number;
+    orderedY: number;
+    glyphs: Uint8Array;
+    border: number;
+  }
+
+  interface TermLane {
+    row: Row;
+    start: number;
+    advance: number;
+    font: string;
+    count: number;
+    period: number;
+    tape: string;
+    tint: CanvasGradient;
+  }
+
+  function makeGlyphSheet(ratio: number, stride: number) {
+    const tile = Math.ceil(27 * ratio);
+    const sheet = document.createElement("canvas");
+    const plusColumn = glyphs.length;
+    sheet.width = tile * (plusColumn + 1);
+    sheet.height = tile * fontSizes.length;
+    const context = sheet.getContext("2d");
+    if (!context) return;
+
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    fontSizes.forEach((size, row) => {
+      const y = (row + 0.5) * tile;
+      context.font = `${size * ratio}px Consolas, monospace`;
+      context.fillStyle = "#ffffff";
+      glyphs.forEach((glyph, column) => context.fillText(glyph, (column + 0.5) * tile, y));
+
+      context.font = `bold ${(size + 2) * ratio}px Consolas, monospace`;
+      context.fillStyle = scannerColor;
+      context.shadowColor = scannerColor;
+      context.shadowBlur = 6 * ratio;
+      context.fillText("+", (plusColumn + 0.5) * tile, y);
+      context.shadowBlur = 0;
+    });
+
+    const { data } = context.getImageData(0, 0, sheet.width, sheet.height);
+    const center = Math.floor(tile / 2);
+    const stamps = fontSizes.map((_, row) => glyphs.map((_, column) => {
+      const offsets: number[] = [];
+      const opacity: number[] = [];
+      let radius = 0;
+      for (let y = 0; y < tile; y++) {
+        for (let x = 0; x < tile; x++) {
+          const alpha = data[((row * tile + y) * sheet.width + column * tile + x) * 4 + 3];
+          if (alpha === 0) continue;
+          const dx = x - center;
+          const dy = y - center;
+          offsets.push(dy * stride + dx);
+          opacity.push(alpha);
+          radius = Math.max(radius, Math.abs(dx), Math.abs(dy));
+        }
+      }
+      return { offsets: Int32Array.from(offsets), opacity: Uint8Array.from(opacity), radius };
+    }));
+
+    return { sheet, tile, size: tile / ratio, stamps, plusColumn };
+  }
+
+  function makeRows(width: number, height: number): Row[] {
+    const count = clamp(27, 62, Math.round(height / 7.5));
+    const spread = Math.max(1, width / 1650);
+
+    return Array.from({ length: count }, (_, index) => {
+      const depth = index / (count - 1);
+      const perspective = depth ** 1.53;
+      const step = (5 + 9 * perspective) * spread;
+      const columns = Math.ceil(width * 0.83 / step) + 1;
+      const characters = Uint8Array.from({ length: columns }, () => Math.floor(Math.random() * glyphs.length));
+      const bow = 0.027 * (0.5 - depth) + 0.007 * Math.sin(depth * Math.PI);
+
+      return {
+        depth,
+        perspective,
+        step,
+        speed: width * (0.046 + perspective * 0.026),
+        font: Math.round(perspective * (fontSizes.length - 1)),
+        orderedY: height * (0.17 + 0.82 * perspective),
+        glyphs: characters,
+        border: width * (scannerPosition + bow),
+      };
+    });
+  }
+
+  class AsciiTerrainWave extends HTMLElement {
+    private cleanup?: () => void;
+
+    connectedCallback() {
+      if (this.cleanup) return;
+      const canvas = this.querySelector("canvas");
+      const context = canvas?.getContext("2d", { alpha: false });
+      if (!canvas || !context) return;
+
+      const listeners = new AbortController();
+      const options = { signal: listeners.signal };
+      const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      let texture: ReturnType<typeof makeGlyphSheet>;
+      let frame: ImageData;
+      let pixels: Uint32Array;
+      let rows: Row[] = [];
+      let termLanes: TermLane[] = [];
+      let outputClip: Path2D;
+      let width = 0;
+      let height = 0;
+      let ratio = 0;
+      let elapsed = 0;
+      let nextFrame = 0;
+      let nextMutation = 0.23;
+      let visible = false;
+      let swapping = false;
+      let running = false;
+
+      const renderTerms = (packet: number, radius: number) => {
+        const signal = packet + radius > width * scannerPosition && packet - radius < width
+          ? context.createLinearGradient(packet - radius, 0, packet + radius, 0)
+          : null;
+        signal?.addColorStop(0, "#83fbed00");
+        signal?.addColorStop(0.5, "#a9fbedc9");
+        signal?.addColorStop(1, "#83fbed00");
+
+        context.save();
+        context.clip(outputClip);
+        context.textBaseline = "middle";
+        context.textAlign = "left";
+
+        termLanes.forEach(({ row, start, advance, font, count, period, tape, tint }, index) => {
+          const travel = elapsed * row.speed * 1.25 + advance * index * 1.65;
+          const steps = Math.floor(travel / advance);
+          const from = (period - (steps + 1) % period) % period;
+          const x = start + travel % advance - advance;
+          const text = tape.slice(from, from + count);
+          context.font = font;
+          context.globalAlpha = 0.45 + row.depth * 0.53;
+          context.fillStyle = tint;
+          context.fillText(text, x, row.orderedY);
+          if (signal) {
+            context.fillStyle = signal;
+            context.fillText(text, x, row.orderedY);
+          }
+        });
+        context.restore();
+      };
+
+      const render = () => {
+        if (!texture || !rows.length) return;
+        const { sheet, tile, size, stamps, plusColumn } = texture;
+        const pixelWidth = frame.width;
+        const pixelHeight = frame.height;
+        const scaleX = pixelWidth / width;
+        const scaleY = pixelHeight / height;
+        const packet = width * ((elapsed * 0.29 + 0.22) % 1.24 - 0.12);
+        const packetRadius = width * 0.065;
+        pixels.fill(black);
+
+        // Batch the terrain into one Canvas upload rather than one draw call per glyph.
+        rows.forEach((row, index) => {
+          const { depth, perspective, step, speed, font, orderedY, glyphs: characters, border } = row;
+          const travel = elapsed * speed;
+          const steps = Math.floor(travel / step);
+          const phase = travel % step;
+          const drift = travel * 0.72 / width;
+          const depthInk = 100 + depth * 107;
+          const length = characters.length;
+          const firstGlyph = (length - (steps + 1) % length) % length;
+          const firstX = phase + step * ((index % 2) / 2 - 1);
+
+          for (let x = firstX, glyph = firstGlyph; x < border - 3; x += step, glyph = (glyph + 1) % length) {
+            if (x < 0) continue;
+            const u = x / border;
+            const upstream = x / width - drift;
+            const ridge = 0.1 * Math.sin(upstream * 20 - depth * 7.2) +
+              0.05 * Math.cos(upstream * 36 + depth * 9.5) +
+              0.026 * Math.sin(upstream * 59 - depth * 4.1);
+            const rise = u ** 0.83 * (0.56 + 0.16 * u + ridge);
+            const terrainY = height * (0.87 + 0.41 * perspective - rise * (1 - 0.57 * perspective));
+            const merge = clamp(0, 1, (u - 0.91) / 0.09);
+            const smooth = merge * merge * (3 - 2 * merge);
+            const y = terrainY + (orderedY - terrainY) * smooth;
+            const stamp = stamps[font][characters[glyph]];
+            const px = Math.round(x * scaleX);
+            const py = Math.round(y * scaleY);
+            if (px < stamp.radius || py < stamp.radius || py + stamp.radius >= pixelHeight) continue;
+
+            const passing = Math.max(0, 1 - Math.abs(x - packet) / packetRadius);
+            const ink = clamp(0, 255, Math.round(depthInk + ridge * 330 + u * 25 + passing * passing * 42));
+            const origin = py * pixelWidth + px;
+            for (let pixel = 0; pixel < stamp.offsets.length; pixel++) {
+              const target = origin + stamp.offsets[pixel];
+              const color = palette[(stamp.opacity[pixel] * ink) >> 8];
+              if (color > pixels[target]) pixels[target] = color;
+            }
+          }
+        });
+
+        context.putImageData(frame, 0, 0);
+
+        renderTerms(packet, packetRadius);
+        rows.forEach(({ depth, font, orderedY, border }) => {
+          context.globalAlpha = 0.64 + depth * 0.36;
+          context.drawImage(
+            sheet, plusColumn * tile, font * tile, tile, tile,
+            border - size / 2, orderedY - size / 2, size, size,
+          );
+        });
+
+      };
+
+      const resize = () => {
+        const nextWidth = this.clientWidth;
+        const nextHeight = this.clientHeight;
+        const nextRatio = Math.min(window.devicePixelRatio || 1, 2);
+        if (!nextWidth || !nextHeight || (width === nextWidth && height === nextHeight && ratio === nextRatio)) return;
+
+        width = nextWidth;
+        height = nextHeight;
+        ratio = nextRatio;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+        context.imageSmoothingEnabled = false;
+        frame = context.createImageData(canvas.width, canvas.height);
+        pixels = new Uint32Array(frame.data.buffer);
+        rows = makeRows(width, height);
+        const first = rows[0];
+        const last = rows[rows.length - 1];
+        outputClip = new Path2D();
+        outputClip.moveTo(width, first.orderedY);
+        rows.forEach(({ border, orderedY }) => outputClip.lineTo(border + 5, orderedY));
+        outputClip.lineTo(last.border + 5, height);
+        outputClip.lineTo(width, height);
+        outputClip.closePath();
+
+        termLanes = [];
+        let previousY = first.orderedY;
+        let previousSize = 0;
+        rows.forEach((row) => {
+          const size = Math.round(7 + row.perspective * (width < 560 ? 4 : 6));
+          // Keep the terrain's projected rows, skipping only rows too tight for legible words.
+          if (row.orderedY - previousY < (previousSize + size) * 0.39 + 0.6) return;
+          previousY = row.orderedY;
+          previousSize = size;
+
+          const font = `600 ${size}px Consolas, monospace`;
+          context.font = font;
+          const advance = context.measureText("M").width;
+          const terms = clinicalTermGroups[termLanes.length % clinicalTermGroups.length];
+          const start = row.border + 5;
+          const available = width - start;
+          const gap = available < 145 ? " " : "  ";
+          const maxLetters = Math.floor((available / advance - gap.length) / 2);
+          const compact = terms.filter((term) => term.length <= maxLetters);
+          const words = compact.length >= 2 ? compact : terms;
+          const loop = words.join(gap) + gap;
+          const count = Math.ceil(available / advance) + 2;
+          const tint = context.createLinearGradient(start, 0, start + advance * 3, 0);
+          tint.addColorStop(0, "#ffd2a3");
+          tint.addColorStop(1, "#b8f5e7");
+          termLanes.push({
+            row, start, advance, font, count, tint, period: loop.length,
+            tape: loop.repeat(Math.ceil(count / loop.length) + 1),
+          });
+        });
+        texture = makeGlyphSheet(ratio, canvas.width);
+        render();
+      };
+
+      const tick: gsap.TickerCallback = (time, delta) => {
+        elapsed += Math.min(delta, 50) / 1000;
+        const now = time * 1000;
+        if (now + 0.85 < nextFrame) return;
+        nextFrame = Math.max(now, nextFrame + frameInterval);
+
+        if (elapsed >= nextMutation && rows.length) {
+          nextMutation = elapsed + 0.23;
+          for (let index = 0; index < rows.length; index += 2) {
+            const row = rows[Math.floor(Math.random() * rows.length)].glyphs;
+            row[Math.floor(Math.random() * row.length)] = Math.floor(Math.random() * glyphs.length);
+          }
+        }
+
+        render();
+      };
+
+      const syncPlayback = () => {
+        const shouldRun = visible && !swapping && !document.hidden && !motion.matches;
+        if (shouldRun === running) return;
+        running = shouldRun;
+        if (running) {
+          nextFrame = 0;
+          gsap.ticker.add(tick);
+        } else {
+          gsap.ticker.remove(tick);
+        }
+      };
+
+      const fit = new ResizeObserver(resize);
+      fit.observe(this);
+      window.addEventListener("resize", resize, options);
+
+      const watchPixelRatio = () => {
+        window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
+          resize();
+          watchPixelRatio();
+        }, { ...options, once: true });
+      };
+      watchPixelRatio();
+
+      const visibility = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        syncPlayback();
+      });
+      visibility.observe(this);
+      motion.addEventListener("change", syncPlayback, options);
+      document.addEventListener("visibilitychange", syncPlayback, options);
+      document.addEventListener("astro:before-swap", () => {
+        swapping = true;
+        syncPlayback();
+      }, options);
+      document.addEventListener("astro:page-load", () => {
+        swapping = false;
+        syncPlayback();
+      }, options);
+
+
+      resize();
+      syncPlayback();
+
+      this.cleanup = () => {
+        fit.disconnect();
+        visibility.disconnect();
+        listeners.abort();
+        gsap.ticker.remove(tick);
+      };
+    }
+
+    disconnectedCallback() {
+      this.cleanup?.();
+      this.cleanup = undefined;
+    }
+  }
+
+  if (!customElements.get("ascii-terrain-wave")) {
+    customElements.define("ascii-terrain-wave", AsciiTerrainWave);
+  }
+</script>
+
+<style>
+  ascii-terrain-wave {
+    position: relative;
+    display: block;
+    width: var(--terrain-width);
+    height: var(--terrain-height);
+    overflow: hidden;
+    background: #000000;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+</style>

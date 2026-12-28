@@ -1,0 +1,296 @@
+---
+import { Image } from "astro:assets";
+import "@fontsource-variable/inter";
+import atlas from "../assets/atlas-terminos.webp";
+import symbol from "../assets/simbolo.svg?url";
+import AsciiTerrainWave from "../components/AsciiTerrainWave.astro";
+import CommandBlock from "../components/CommandBlock.astro";
+import FooterTermMark from "../components/FooterTermMark.astro";
+import "../styles/global.css";
+
+const repository = "https://github.com/barrionuevo-agustin/terminoxide";
+const title = "Terminoxide — El índice del lenguaje clínico";
+const description = "Motor de terminología clínica de código abierto en Rust. Indexa LOINC, SNOMED CT RF2 y CIE-10 y consulta por código o término a través de REST y gRPC.";
+const terminologies = [
+  { name: "LOINC", format: "CSV, ZIP o directorio del release", available: true },
+  { name: "SNOMED CT", format: "Edición completa RF2 Snapshot", available: true },
+  { name: "CIE-10", format: "CodeSystem completo en FHIR R4 (JSON)", available: true },
+  { name: "CIE-11", format: "Paquete versionado", available: false },
+];
+const measurements = [
+  { query: "Lookup por código", latency: 0.0027 },
+  { query: "Búsqueda exacta", latency: 0.0127 },
+  { query: "Cascada con errata", latency: 0.7955 },
+  { query: "Cascada con prefijo", latency: 1.0644 },
+  { query: "Cascada exacta", latency: 3.5386 },
+];
+const scaleMax = Math.ceil(Math.max(...measurements.map(({ latency }) => latency)));
+const scaleTicks = [0, .25, .5, .75, 1].map((fraction) => fraction * scaleMax);
+const formatTick = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
+const formatLatency = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const buildCommand = [
+  "cargo run --release \\",
+  "  -p terminoxide-cli -- build \\",
+  "  --source loinc \\",
+  "  --input ./Loinc_2.83.zip \\",
+  "  --index ./target/loinc-index",
+].join("\n");
+const serveCommand = [
+  "cargo run --release \\",
+  "  -p terminoxide-cli -- serve \\",
+  "  --index ./target/loinc-index \\",
+  "  --rest-bind 127.0.0.1:8080 \\",
+  "  --grpc-bind 127.0.0.1:50051",
+].join("\n");
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0b" />
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={symbol} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#contenido">Saltar al contenido</a>
+    <header class="site-header" id="inicio">
+      <div class="shell header-inner">
+        <a class="wordmark" href="#inicio">
+          <img src={symbol} width="52" height="52" alt="" />
+          <span>terminoxide</span>
+        </a>
+        <nav class="site-nav" aria-label="Navegación principal">
+          <a href="#introduccion">El motor</a>
+          <a href="#benchmark">Benchmark</a>
+          <a href="#inicio-rapido">Inicio rápido</a>
+          <a class="repository-link" href={repository}>GitHub <span class="link-arrow" aria-hidden="true"></span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="contenido" tabindex="-1">
+      <section class="hero" aria-labelledby="titular">
+        <div class="shell hero-copy">
+          <h1 id="titular"><span>El índice del</span> <span>lenguaje clínico.</span></h1>
+          <p>Motor de terminología clínica de código abierto en Rust.</p>
+          <a class="primary-link" href="#inicio-rapido">Crear un índice <span class="link-arrow" aria-hidden="true"></span></a>
+        </div>
+        <figure class="atlas">
+          <AsciiTerrainWave width="100vw" height="100%" decorative>
+            <noscript slot="fallback">
+              <Image
+                src={atlas}
+                alt=""
+                class="atlas-fallback"
+                format="webp"
+                widths={[768, 1280, 1680, 2098]}
+                sizes="100vw"
+                quality={88}
+              />
+            </noscript>
+          </AsciiTerrainWave>
+          <figcaption class="sr-only">
+            Un mar de caracteres atraviesa un escáner fijo y se ordena en filas continuas de términos clínicos, como glucosa, sodio y hemoglobina.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="introduction shell" id="introduccion" aria-labelledby="intro-title">
+        <div class="section-heading">
+          <h2 id="intro-title">Qué es Terminoxide</h2>
+          <p>Crea un índice con tus archivos de terminología clínica y consulta por código o por término desde tu propia infraestructura.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature feature-support">
+            <h3>Terminologías compatibles</h3>
+            <p>Usa tus archivos de terminología de acuerdo con sus licencias.</p>
+            <dl class="compatibility-list">
+              {terminologies.map(({ name, format, available }) => (
+                <div>
+                  <dt>{name}</dt>
+                  <dd>{format}</dd>
+                  <dd class:list={["support-state", { "support-current": available }]}>
+                    {available ? "Disponible" : "Planificado"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </article>
+          <article class="feature feature-search">
+            <h3>Búsqueda tolerante a errores</h3>
+            <p>Busca en inglés y español sin preocuparte por las mayúsculas o las tildes. Los resultados se ordenan por tipo de coincidencia.</p>
+            <ol class="search-order">
+              <li>Término exacto</li>
+              <li>Prefijo</li>
+              <li>Término con erratas</li>
+            </ol>
+          </article>
+          <article class="feature feature-index">
+            <h3>Un índice, varias fuentes</h3>
+            <p>Combina varias terminologías en un índice inmutable. El manifiesto registra el origen y la versión de cada una. El motor abre el índice en solo lectura con <code>mmap</code>.</p>
+            <ol class="index-flow" role="list" aria-label="Recorrido de los datos">
+              <li>Archivos locales</li>
+              <li>Índice en disco</li>
+              <li>Consulta</li>
+            </ol>
+          </article>
+          <article class="feature feature-api">
+            <h3>REST y gRPC</h3>
+            <p>Ambas interfaces comparten el mismo motor. Usa <code>Lookup</code> para consultar un código o <code>Search</code> para buscar términos y filtrar por sistema. Puedes elegir el idioma del resultado.</p>
+            <dl class="protocols">
+              <div><dt>REST</dt><dd>JSON</dd></div>
+              <div><dt>gRPC</dt><dd>Protobuf</dd></div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section class="benchmark" id="benchmark" aria-labelledby="benchmark-title">
+        <div class="shell benchmark-layout">
+          <div class="benchmark-overview">
+            <h2 id="benchmark-title">Benchmark</h2>
+            <p class="section-context">Motor local · LOINC 2.83 · 112.405 conceptos</p>
+            <p class="benchmark-note">El p95 indica cuánto tardó, como máximo, el 95 % de las consultas de cada tipo.</p>
+          </div>
+          <div class="benchmark-data">
+            <table role="table">
+              <caption class="sr-only">Latencia p95 por tipo de consulta del motor local</caption>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Consulta</th>
+                  <th scope="col" class="benchmark-scale" aria-hidden="true">
+                    <span class="scale-label">
+                      {scaleTicks.map((tick) => <span>{formatTick.format(tick)}{tick === scaleMax ? " ms" : ""}</span>)}
+                    </span>
+                  </th>
+                  <th scope="col" role="columnheader">Latencia p95</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {measurements.map(({ query, latency }) => (
+                  <tr role="row">
+                    <th scope="row" role="rowheader">{query}</th>
+                    <td class="benchmark-scale" aria-hidden="true">
+                      <span class="scale-track" style={`--magnitude: ${latency / scaleMax * 100}%`}></span>
+                    </td>
+                    <td class="benchmark-value" role="cell">{formatLatency.format(latency)} <span class="benchmark-unit">ms</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <details class="methodology">
+              <summary>Metodología del benchmark</summary>
+              <p>Prueba en Windows con un AMD Ryzen AI Max+ 392 y compilación en modo <code>release</code>. Por cada grupo se usaron cinco entradas distintas, 100 consultas de calentamiento y 1.000 mediciones. Se ejecutó una consulta a la vez y se pidieron hasta diez resultados por búsqueda.</p>
+            </details>
+          </div>
+          <div class="performance-goals">
+            <h3>Objetivos de rendimiento</h3>
+            <dl>
+              <div>
+                <dt>Latencia p95 por transporte</dt>
+                <dd>&lt;1 ms</dd>
+              </div>
+              <div>
+                <dt>Memoria residente pico</dt>
+                <dd>&lt;150 MB</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="quickstart" id="inicio-rapido" aria-labelledby="quickstart-title">
+        <div class="shell">
+          <div class="section-heading">
+            <h2 id="quickstart-title">Inicio rápido</h2>
+            <p>Con Rust estable y un ZIP local de LOINC, crea tu primer índice y ponlo a disposición de REST y gRPC.</p>
+          </div>
+          <ol class="quickstart-steps" role="list">
+            <li>
+              <h3>Construir el índice</h3>
+              <p id="build-context">Ejecuta el comando desde la raíz del repositorio. Usa la ruta de tu ZIP y un directorio de salida nuevo.</p>
+              <CommandBlock command={buildCommand} label="Comando para crear el índice" copyLabel="Copiar comando de creación" describedBy="build-context" />
+            </li>
+            <li>
+              <h3>Iniciar el servidor</h3>
+              <p id="serve-context">Con el índice creado, inicia ambos servicios en la interfaz local.</p>
+              <CommandBlock command={serveCommand} label="Comando para iniciar REST y gRPC" copyLabel="Copiar comando del servidor" describedBy="serve-context" />
+            </li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer" id="pie-de-pagina" aria-labelledby="footer-title">
+      <div class="shell footer-layout">
+        <FooterTermMark symbol={symbol} />
+        <div class="footer-index">
+          <h2 id="footer-title">terminoxide</h2>
+          <p>Motor de terminología clínica en Rust.</p>
+          <nav class="footer-nav" aria-label="Navegación del pie de página">
+            <div class="footer-group">
+              <h3>En esta página</h3>
+              <ul>
+                <li><a href="#introduccion">El motor</a></li>
+                <li><a href="#benchmark">Benchmark</a></li>
+                <li><a href="#inicio-rapido">Inicio rápido</a></li>
+              </ul>
+            </div>
+            <div class="footer-group">
+              <h3>Repositorio</h3>
+              <ul>
+                <li><a href={repository}>Código en GitHub <span class="link-arrow" aria-hidden="true"></span></a></li>
+                <li><a href={`${repository}/issues`}>Incidencias <span class="link-arrow" aria-hidden="true"></span></a></li>
+              </ul>
+            </div>
+          </nav>
+        </div>
+      </div>
+      <div class="shell footer-bottom">
+        <span>Código abierto bajo <a href={`${repository}/blob/master/LICENSE`}>Apache 2.0</a></span>
+        <a class="footer-top" href="#inicio">Volver arriba <span class="link-arrow" aria-hidden="true"></span></a>
+      </div>
+    </footer>
+
+    <script>
+      document.querySelectorAll("[data-command]").forEach((block) => {
+        const copyButton = block.querySelector<HTMLButtonElement>("button");
+        const command = block.querySelector<HTMLElement>("code");
+        const status = block.querySelector<HTMLElement>('[role="status"]');
+        if (!copyButton || !command || !status) return;
+
+        copyButton.hidden = false;
+        let resetLabel: number;
+
+        copyButton.addEventListener("click", async () => {
+          window.clearTimeout(resetLabel);
+
+          try {
+            await navigator.clipboard.writeText(command.textContent ?? "");
+            copyButton.textContent = "Copiado";
+            status.textContent = "Comando copiado al portapapeles.";
+          } catch {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(command);
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+            copyButton.textContent = "Seleccionado";
+            status.textContent = "Comando seleccionado. Usa la opción de copiar de tu dispositivo.";
+          }
+
+          resetLabel = window.setTimeout(() => {
+            copyButton.textContent = "Copiar";
+            status.textContent = "";
+          }, 3000);
+        });
+      });
+    </script>
+  </body>
+</html>
