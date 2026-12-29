@@ -94,8 +94,10 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io >/dev/null' EXIT
           docker push "$tag"
-          reference=$(docker image inspect "$tag" --format '{{index .RepoDigests 0}}')
+          reference=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+            grep -F "$image@sha256:")
           [[ "$reference" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker manifest inspect "$reference" >/dev/null
           printf '%s\n' "$reference" > dist/CONTAINER-IMAGE
       - name: Publish the release
         working-directory: dist
