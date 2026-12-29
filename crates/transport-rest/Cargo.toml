@@ -1,0 +1,16 @@
+[package]
+name = "terminoxide-transport-rest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "REST transport for Terminoxide"
+
+[dependencies]
+axum.workspace = true
+serde.workspace = true
+terminoxide-index-engine.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

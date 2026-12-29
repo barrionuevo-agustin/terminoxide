@@ -1,0 +1,23 @@
+[package]
+name = "terminoxide-index-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Terminoxide index construction and read-only search"
+
+[dependencies]
+arc-swap.workspace = true
+levenshtein_automata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tantivy.workspace = true
+tantivy-common.workspace = true
+tantivy-fst.workspace = true
+tempfile.workspace = true
+terminoxide-core-model.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

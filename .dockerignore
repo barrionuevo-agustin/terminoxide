@@ -1,0 +1,9 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!NOTICE
+!crates/
+!crates/**
+!proto/
+!proto/terminology.proto

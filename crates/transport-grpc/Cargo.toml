@@ -1,0 +1,24 @@
+[package]
+name = "terminoxide-transport-grpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Protobuf and gRPC bindings for Terminoxide"
+publish = false
+
+[dependencies]
+prost.workspace = true
+terminoxide-core-model.workspace = true
+terminoxide-index-engine.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+protoc-bin-vendored.workspace = true
+tonic-prost-build.workspace = true
+
+[lints]
+workspace = true

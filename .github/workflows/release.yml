@@ -1,0 +1,118 @@
+name: Release Terminoxide
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test on Linux
+        run: docker build --target test .
+      - name: Package the Linux executable and image
+        shell: bash
+        run: |
+          docker build --target runtime \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+            --tag terminoxide-release:build .
+          test "$(docker run --rm terminoxide-release:build --version)" = "terminoxide ${GITHUB_REF_NAME#v}"
+          container=$(docker create terminoxide-release:build)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          mkdir -p bundle dist
+          docker cp "$container:/usr/local/bin/terminoxide" bundle/terminoxide
+          chmod 0755 bundle/terminoxide
+          cp LICENSE NOTICE bundle/
+          tar -czf "dist/terminoxide-$GITHUB_REF_NAME-x86_64-unknown-linux-gnu.tar.gz" -C bundle .
+          docker save terminoxide-release:build | gzip > dist/terminoxide-image.tar.gz
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: linux-release
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test on Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 test --locked --workspace
+          cargo +1.100.1 build --locked --release -p terminoxide-cli
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $reported = & ./target/release/terminoxide.exe --version
+          if ($reported -ne "terminoxide $version") { throw "The binary version does not match the tag" }
+          New-Item -ItemType Directory -Path bundle, dist | Out-Null
+          Copy-Item target/release/terminoxide.exe, LICENSE, NOTICE -Destination bundle/
+          Compress-Archive -Path bundle/* -DestinationPath "dist/terminoxide-$env:GITHUB_REF_NAME-x86_64-pc-windows-msvc.zip"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-release
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: "*-release"
+          path: dist
+          merge-multiple: true
+      - name: Publish the container image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$image:${GITHUB_REF_NAME#v}"
+          docker load < dist/terminoxide-image.tar.gz
+          docker tag terminoxide-release:build "$tag"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker push "$tag"
+          reference=$(docker image inspect "$tag" --format '{{index .RepoDigests 0}}')
+          [[ "$reference" =~ @sha256:[a-f0-9]{64}$ ]]
+          printf '%s\n' "$reference" > dist/CONTAINER-IMAGE
+      - name: Publish the release
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          linux="terminoxide-$GITHUB_REF_NAME-x86_64-unknown-linux-gnu.tar.gz"
+          windows="terminoxide-$GITHUB_REF_NAME-x86_64-pc-windows-msvc.zip"
+          sha256sum "$linux" "$windows" > SHA256SUMS
+          cat > notes.md <<'EOF'
+          - REST and gRPC queries over a shared read-only index.
+          - Exact, prefix, and typo-tolerant search with English and Spanish support.
+          - Managed HTTP imports for SNOMED CT, LOINC, ICD-10, and ICD-11.
+          - Supply your own terminology releases and use a local volume for generated indexes.
+          EOF
+          printf '\nContainer image for Linux x86-64\n\n`%s`\n' "$(cat CONTAINER-IMAGE)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md "$linux" "$windows" SHA256SUMS CONTAINER-IMAGE

@@ -137,6 +137,23 @@ Scoped search leaves the result empty when a query exactly names a concept in th
 
 Within scoped prefix and one-edit correction tiers, SNOMED CT ranks broader concepts using their direct inferred subtype count, with shorter preferred labels and the canonical code as tie breakers.
 
+### Import editions over HTTP
+
+Set `TERMINOXIDE_ADMIN_TOKEN` to a secret of at least 32 visible ASCII characters. Mount a persistent local filesystem for `--data-dir`. The admin listener defaults to loopback. Use a private HTTPS proxy if another host needs to access it.
+
+~~~sh
+terminoxide serve --data-dir /var/lib/terminoxide
+curl --fail-with-body --data-binary @Loinc_2.83.zip \
+  -H "Authorization: Bearer $TERMINOXIDE_ADMIN_TOKEN" \
+  'http://127.0.0.1:8081/v1/admin/imports/loinc?filename=Loinc_2.83.zip&expected_version=2.83'
+~~~
+
+Send the original file as the request body. Use the complete RF2 Snapshot ZIP for `snomed-ct`, a release ZIP or CSV for `loinc`, and a complete FHIR R4 CodeSystem JSON for `icd-10` or `icd-11` MMS. The filename is used to identify the release for LOINC ZIPs.
+
+The upload returns HTTP 202 and a `Location` header. Send an authenticated GET to that location for the phase, `upload_ms`, `build_ms`, `index_bytes`, and the manifest. Use `GET /v1/admin/editions` to see the active manifest. Terminoxide builds the index in a child process to release its indexing memory before activation. A successful build activates the new snapshot for REST and gRPC and retains the other terminology editions. A failed build keeps the previous snapshot active.
+
+The volume stores original files and completed snapshots across process restarts. Allow space for both an active and a new snapshot during import. Each volume supports one Terminoxide process; each process accepts one import at a time. Use `--max-upload-bytes` to change the 2 GiB upload limit.
+
 ### Rebuild a pinned snapshot
 
 `benchmarks/build_snapshot.py` takes a local JSON recipe and a release build of `terminoxide`. Give the recipe a `releases` object with entries for `snomed-ct`, `loinc`, `icd-10`, and `icd-11`. Each entry specifies `file`, `version`, and `sha256`. Use a conventionally named LOINC ZIP so the manifest records its pinned version. The optional `scopes` input is one object with `file` and `sha256`. The optional `value_sets` and `concept_maps` inputs are arrays of those objects. Paths resolve relative to the recipe file.
