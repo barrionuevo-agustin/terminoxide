@@ -16,6 +16,7 @@ clap.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 subtle.workspace = true
 tempfile.workspace = true
 terminoxide-core-model.workspace = true
@@ -24,10 +25,10 @@ terminoxide-parsers.workspace = true
 terminoxide-transport-grpc.workspace = true
 terminoxide-transport-rest.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+zip.workspace = true
 
 [dev-dependencies]
 tonic.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true

@@ -17,6 +17,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use terminoxide_core_model::CodeSystem;
 use terminoxide_index_engine::{
@@ -106,6 +107,7 @@ impl Imports {
     pub fn routes(self: Arc<Self>) -> Router {
         Router::new()
             .route("/v1/admin/imports/{key}", post(upload).get(status))
+            .route("/v1/admin/releases/loinc-ontology", post(stage_ontology))
             .route("/v1/admin/editions", get(editions))
             .with_state(self)
     }
@@ -313,17 +315,7 @@ async fn upload(
             "invalid expected_version",
         ));
     }
-    if headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|bytes| bytes > state.max_upload)
-    {
-        return Err(ApiError(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "release exceeds the upload limit",
-        ));
-    }
+    check_upload_length(&headers, state.max_upload)?;
     let permit = state.worker.clone().try_acquire_owned().map_err(|_| {
         ApiError(
             StatusCode::CONFLICT,
@@ -336,31 +328,13 @@ async fn upload(
         .tempdir_in(state.root.join("imports"))?;
     let source = job.path().join("source");
     tokio::fs::create_dir(&source).await?;
-    let mut file = tokio::fs::File::create(source.join(&request.filename)).await?;
-    let mut stream = body.into_data_stream();
-    let mut bytes = 0;
-    while let Some(chunk) = timeout(UPLOAD_IDLE, stream.next()).await.map_err(|_| {
-        ApiError(
-            StatusCode::REQUEST_TIMEOUT,
-            "release upload stopped sending data",
-        )
-    })? {
-        let chunk =
-            chunk.map_err(|_| ApiError(StatusCode::BAD_REQUEST, "incomplete release upload"))?;
-        bytes += chunk.len() as u64;
-        if bytes > state.max_upload {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "release exceeds the upload limit",
-            ));
-        }
-        file.write_all(&chunk).await?;
-    }
-    if bytes == 0 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "empty release upload"));
-    }
-    file.sync_all().await?;
-    drop(file);
+    let bytes = save_upload(
+        body,
+        &source.join(&request.filename),
+        state.max_upload,
+        |_| {},
+    )
+    .await?;
     let id = job
         .path()
         .file_name()
@@ -394,6 +368,146 @@ async fn upload(
         Json(accepted),
     )
         .into_response())
+}
+
+#[derive(Deserialize)]
+struct StageOntology {
+    filename: String,
+    version: String,
+}
+
+#[derive(Serialize)]
+struct StagedRelease {
+    version: String,
+    filename: String,
+    upload_bytes: u64,
+    upload_ms: u64,
+    sha256: String,
+}
+
+async fn stage_ontology(
+    State(state): State<Arc<Imports>>,
+    headers: HeaderMap,
+    Query(request): Query<StageOntology>,
+    body: Body,
+) -> Result<(StatusCode, Json<StagedRelease>), ApiError> {
+    state.authorize(&headers)?;
+    if !valid_filename(&request.filename, CodeSystem::SnomedCt)
+        || request.version.len() > 16
+        || !request
+            .version
+            .split_once('.')
+            .is_some_and(|(major, minor)| {
+                [major, minor]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid ZIP filename or version",
+        ));
+    }
+    check_upload_length(&headers, state.max_upload)?;
+
+    let permit = state.worker.clone().try_acquire_owned().map_err(|_| {
+        ApiError(
+            StatusCode::CONFLICT,
+            "another release is uploading or building",
+        )
+    })?;
+    let started = Instant::now();
+    let directory = state.root.join("releases").join("loinc-ontology");
+    let destination = directory.join(&request.version);
+    if tokio::fs::try_exists(&destination).await? {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "release version already stored",
+        ));
+    }
+    tokio::fs::create_dir_all(&directory).await?;
+    let staging = tempfile::Builder::new()
+        .prefix(".upload-")
+        .tempdir_in(&directory)?;
+    let archive = staging.path().join(&request.filename);
+    let mut sha256 = Sha256::new();
+    let bytes = save_upload(body, &archive, state.max_upload, |chunk| {
+        sha256.update(chunk)
+    })
+    .await?;
+    let receipt = StagedRelease {
+        version: request.version,
+        filename: request.filename,
+        upload_bytes: bytes,
+        upload_ms: elapsed_ms(started),
+        sha256: format!("{:x}", sha256.finalize()),
+    };
+
+    let receipt = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if !zip::ZipArchive::new(File::open(archive)?).is_ok_and(|zip| !zip.is_empty()) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "invalid or empty ZIP archive",
+            ));
+        }
+        write_json(&staging.path().join("receipt.json"), &receipt)?;
+        fs::rename(staging.path(), destination)?;
+        sync_directory(&directory);
+        Ok(receipt)
+    })
+    .await
+    .map_err(io::Error::other)??;
+    Ok((StatusCode::CREATED, Json(receipt)))
+}
+
+fn check_upload_length(headers: &HeaderMap, max_upload: u64) -> Result<(), ApiError> {
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|bytes| bytes > max_upload)
+    {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "release exceeds the upload limit",
+        ));
+    }
+    Ok(())
+}
+
+async fn save_upload(
+    body: Body,
+    path: &Path,
+    max_upload: u64,
+    mut on_chunk: impl FnMut(&[u8]),
+) -> Result<u64, ApiError> {
+    let mut file = tokio::fs::File::create(path).await?;
+    let mut stream = body.into_data_stream();
+    let mut bytes = 0;
+    while let Some(chunk) = timeout(UPLOAD_IDLE, stream.next()).await.map_err(|_| {
+        ApiError(
+            StatusCode::REQUEST_TIMEOUT,
+            "release upload stopped sending data",
+        )
+    })? {
+        let chunk =
+            chunk.map_err(|_| ApiError(StatusCode::BAD_REQUEST, "incomplete release upload"))?;
+        bytes += chunk.len() as u64;
+        if bytes > max_upload {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "release exceeds the upload limit",
+            ));
+        }
+        file.write_all(&chunk).await?;
+        on_chunk(&chunk);
+    }
+    if bytes == 0 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "empty release upload"));
+    }
+    file.sync_all().await?;
+    Ok(bytes)
 }
 
 async fn status(
@@ -503,14 +617,20 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     file.flush()?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
+    sync_directory(parent);
+    Ok(())
+}
+
+fn sync_directory(path: &Path) {
     #[cfg(unix)]
-    if let Err(error) = File::open(parent).and_then(|directory| directory.sync_all()) {
+    if let Err(error) = File::open(path).and_then(|directory| directory.sync_all()) {
         eprintln!(
             "could not synchronize metadata directory {}: {error}",
-            parent.display()
+            path.display()
         );
     }
-    Ok(())
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 struct ApiError(StatusCode, &'static str);

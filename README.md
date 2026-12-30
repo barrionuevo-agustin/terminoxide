@@ -154,6 +154,20 @@ The upload returns HTTP 202 and a `Location` header. Send an authenticated GET t
 
 The volume stores original files and completed snapshots across process restarts. Allow space for both an active and a new snapshot during import. Each volume supports one Terminoxide process; each process accepts one import at a time. Use `--max-upload-bytes` to change the 2 GiB upload limit.
 
+To store a LOINC Ontology RF2 extension for separate validation, upload its ZIP
+to the private admin listener.
+
+~~~sh
+curl --fail-with-body --data-binary @Ontology.zip \
+  -H "Authorization: Bearer $TERMINOXIDE_ADMIN_TOKEN" \
+  'http://127.0.0.1:8081/v1/admin/releases/loinc-ontology?filename=Ontology.zip&version=2.83'
+~~~
+
+The response includes the uploaded byte count, upload time in milliseconds and
+SHA-256. Terminoxide stores the archive and `receipt.json` in
+`<data-dir>/releases/loinc-ontology/<version>/`. Existing versions are protected
+against replacement. Search continues on the current index.
+
 ### Rebuild a pinned snapshot
 
 `benchmarks/build_snapshot.py` takes a local JSON recipe and a release build of `terminoxide`. Give the recipe a `releases` object with entries for `snomed-ct`, `loinc`, `icd-10`, and `icd-11`. Each entry specifies `file`, `version`, and `sha256`. Use a conventionally named LOINC ZIP so the manifest records its pinned version. The optional `scopes` input is one object with `file` and `sha256`. The optional `value_sets` and `concept_maps` inputs are arrays of those objects. Paths resolve relative to the recipe file.

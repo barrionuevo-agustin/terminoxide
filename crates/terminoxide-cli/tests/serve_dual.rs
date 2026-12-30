@@ -84,6 +84,42 @@ async fn managed_imports_replace_one_edition_and_survive_restart() {
     assert_eq!(matched.display, "Updated marker");
     assert_eq!(response["concept"], equivalent_json(matched));
 
+    let active = std::fs::read(workspace.path().join("active.json")).unwrap();
+    let destination = workspace.path().join("releases/loinc-ontology/2.83");
+    let route = "/v1/admin/releases/loinc-ontology?filename=Ontology.zip&version=2.83";
+    assert_eq!(request(admin, "POST", route, None, "invalid").0, 401);
+    assert_eq!(
+        request(admin, "POST", route, Some(IMPORT_TOKEN), "invalid").0,
+        400
+    );
+    assert!(!destination.exists());
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "Snapshot/Terminology/sct2_Concept_Snapshot_Test.txt",
+        SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(b"synthetic RF2 fixture").unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let (created, receipt) = request(admin, "POST", route, Some(IMPORT_TOKEN), &archive);
+    assert_eq!(created, 201);
+    assert_eq!(receipt["version"], "2.83");
+    assert_eq!(receipt["filename"], "Ontology.zip");
+    assert_eq!(receipt["upload_bytes"], archive.len() as u64);
+    assert_eq!(receipt["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        request(admin, "POST", route, Some(IMPORT_TOKEN), &archive).0,
+        409
+    );
+    assert_eq!(
+        std::fs::read(destination.join("Ontology.zip")).unwrap(),
+        archive
+    );
+    assert_eq!(
+        std::fs::read(workspace.path().join("active.json")).unwrap(),
+        active
+    );
+
     drop(server);
     let restarted = RunningServer::start_managed(workspace.path());
     let (status, current) = request(
@@ -382,8 +418,9 @@ fn request(
     method: &str,
     path: &str,
     token: Option<&str>,
-    body: &str,
+    body: impl AsRef<[u8]>,
 ) -> (u16, Value) {
+    let body = body.as_ref();
     let mut conn = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     write!(
@@ -395,7 +432,8 @@ fn request(
     if let Some(token) = token {
         write!(conn, "Authorization: Bearer {token}\r\n").unwrap();
     }
-    write!(conn, "\r\n{body}").unwrap();
+    conn.write_all(b"\r\n").unwrap();
+    conn.write_all(body).unwrap();
     let mut response = String::new();
     conn.read_to_string(&mut response).unwrap();
     let (header, body) = response.split_once("\r\n\r\n").unwrap();
