@@ -12,6 +12,7 @@ const { symbol } = Astro.props;
   aria-hidden="true"
 >
   <canvas></canvas>
+  <noscript><span class="footer-emblem-fallback"></span></noscript>
 </footer-term-mark>
 
 <script>
@@ -169,5 +170,11 @@ const { symbol } = Astro.props;
     width: 100%;
     height: 100%;
     pointer-events: none;
+  }
+
+  .footer-emblem-fallback {
+    position: absolute;
+    inset: 0;
+    background: #f97316;
   }
 </style>

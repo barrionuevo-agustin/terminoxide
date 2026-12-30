@@ -1,6 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import "@fontsource-variable/inter";
+import "@fontsource-variable/space-grotesk";
 import atlas from "../assets/atlas-terminos.webp";
 import symbol from "../assets/simbolo.svg?url";
 import AsciiTerrainWave from "./AsciiTerrainWave.astro";
@@ -113,8 +114,10 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
       <section class="hero" aria-labelledby="titular">
         <div class="shell hero-copy">
           <h1 id="titular"><span>{hero.heading[0]}</span> <span>{hero.heading[1]}</span></h1>
-          <p>{hero.tagline}</p>
-          <a class="primary-link" href="#inicio-rapido">{hero.action} <span class="link-arrow" aria-hidden="true"></span></a>
+          <div class="hero-intro">
+            <p>{hero.tagline}</p>
+            <a class="primary-link" href="#inicio-rapido">{hero.action} <span class="link-arrow" aria-hidden="true"></span></a>
+          </div>
         </div>
         <figure class="atlas">
           <AsciiTerrainWave width="100vw" height="100%" decorative>
@@ -134,96 +137,81 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
         </figure>
       </section>
 
-      <section class="introduction shell" id="introduccion" aria-labelledby="intro-title">
-        <div class="section-heading">
-          <h2 id="intro-title">{features.heading}</h2>
-          <p>{features.intro}</p>
-        </div>
-        <div class="feature-grid">
-          <article class="feature feature-support">
-            <h3>{features.support}</h3>
-            <p>{features.licensing}</p>
-            <dl class="compatibility-list">
-              {terminologies.map(({ name, format }) => (
+      <section class="introduction" id="introduccion" aria-labelledby="intro-title">
+        <div class="shell">
+          <div class="section-heading">
+            <h2 id="intro-title">{features.heading}</h2>
+            <p>{features.intro}</p>
+          </div>
+          <div class="engine-layout">
+            <section class="terminology-catalog" aria-labelledby="terminologies-title">
+              <h3 id="terminologies-title">{features.support}</h3>
+              <dl class="compatibility-list">
+                {terminologies.map(({ name, format }) => (
+                  <div>
+                    <dt>{name}</dt>
+                    <dd>{format}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>{features.licensing}</p>
+            </section>
+            <div class="engine-topics">
+              <article class="engine-topic">
+                <h3>{features.search}</h3>
                 <div>
-                  <dt>{name}</dt>
-                  <dd>{format}</dd>
+                  <p>{features.searchDescription}</p>
+                  <ol class="search-order">
+                    <li>{features.exact}</li>
+                    <li>{features.prefix}</li>
+                    <li>{features.typo}</li>
+                  </ol>
                 </div>
-              ))}
-            </dl>
-          </article>
-          <article class="feature feature-search">
-            <h3>{features.search}</h3>
-            <p>{features.searchDescription}</p>
-            <ol class="search-order">
-              <li>{features.exact}</li>
-              <li>{features.prefix}</li>
-              <li>{features.typo}</li>
-            </ol>
-          </article>
-          <article class="feature feature-index">
-            <h3>{features.index}</h3>
-            <p>{features.indexDescription}</p>
-            <p>{features.reindex}</p>
-          </article>
-          <article class="feature feature-api">
-            <h3>{features.api}</h3>
-            <p>{features.apiDescription}</p>
-            <p><a href={`${documentation}#serve-rest-and-grpc`} hreflang="en">{features.apiOperations}</a> · <a href={`${repository}/blob/master/proto/terminology.proto`}>{features.grpcSchema}</a></p>
-          </article>
-          <article class="feature feature-scope">
-            <h3>{features.scopes}</h3>
-            <p>{features.scopesDescription}</p>
-          </article>
-          <article class="feature feature-semantics">
-            <h3>{features.semantics}</h3>
-            <p>{features.snomed}</p>
-            <p>{features.conceptMaps}</p>
-          </article>
+              </article>
+              <article class="engine-topic">
+                <h3>{features.index}</h3>
+                <div>
+                  <p>{features.indexDescription}</p>
+                  <p>{features.reindex}</p>
+                </div>
+              </article>
+              <article class="engine-topic">
+                <h3>{features.api}</h3>
+                <div>
+                  <p>{features.apiDescription}</p>
+                  <ul class="feature-links" role="list">
+                    <li><a href={`${documentation}#serve-rest-and-grpc`} hreflang="en">{features.apiOperations} <span class="link-arrow" aria-hidden="true"></span></a></li>
+                    <li><a href={`${repository}/blob/master/proto/terminology.proto`}>{features.grpcSchema} <span class="link-arrow" aria-hidden="true"></span></a></li>
+                  </ul>
+                </div>
+              </article>
+              <article class="engine-topic">
+                <h3>{features.scopes}</h3>
+                <div><p>{features.scopesDescription}</p></div>
+              </article>
+              <article class="engine-topic">
+                <h3>{features.semantics}</h3>
+                <div>
+                  <p>{features.snomed}</p>
+                  <p>{features.conceptMaps}</p>
+                </div>
+              </article>
+            </div>
+          </div>
         </div>
       </section>
 
       <section class="benchmark" id="benchmark" aria-labelledby="benchmark-title">
-        <div class="shell benchmark-layout">
-          <div class="benchmark-overview">
-            <h2 id="benchmark-title">{navigation.benchmark}</h2>
-            <p class="section-context">{benchmark.index} v7 · {formatCount.format(589568)} {benchmark.concepts} · <time datetime={benchmarkDate}>{formatDate.format(new Date(benchmarkDate))}</time></p>
-            <p class="benchmark-note">{benchmark.intro}</p>
-          </div>
-          <div class="benchmark-data">
-            <h3>{benchmark.searchHeading}</h3>
-            <p class="benchmark-table-context">{benchmark.searchContext}</p>
-            <BenchmarkTable caption={benchmark.searchCaption} queryLabel={benchmark.query} locale={locale} rows={searchP95} scaleMax={1} />
-            <details class="methodology">
-              <summary>{benchmark.methodology}</summary>
-              <p>{benchmark.percentile}</p>
-              <p>{benchmark.lookups}</p>
-              <p>{benchmark.setup}</p>
-              <p>{benchmark.releases}</p>
-            </details>
-            <details class="methodology">
-              <summary>{benchmark.semanticHeading}</summary>
-              <p>{benchmark.semanticContext}</p>
-              <BenchmarkTable caption={benchmark.semanticCaption} queryLabel={benchmark.query} locale={locale} rows={semanticP95} />
-            </details>
-            <details class="methodology">
-              <summary>{benchmark.concurrentHeading}</summary>
-              <p>{benchmark.concurrentContext}</p>
-              <dl class="concurrent-results">
-                <div>
-                  <dt>{features.exact}</dt>
-                  <dd>{benchmark.concurrentExact}</dd>
-                </div>
-                <div>
-                  <dt>{features.typo}</dt>
-                  <dd>{benchmark.concurrentTypo}</dd>
-                </div>
-              </dl>
-              <p>{benchmark.recovery} <a href={`${repository}/blob/master/ROADMAP.md#validación-del-índice-v7`} hreflang="es">{benchmark.recoveryLink}</a>.</p>
-            </details>
+        <div class="shell">
+          <div class="section-heading">
+            <div>
+              <h2 id="benchmark-title">{navigation.benchmark}</h2>
+              <p class="benchmark-meta">{benchmark.index} v7 · {formatCount.format(589568)} {benchmark.concepts} · <time datetime={benchmarkDate}>{formatDate.format(new Date(benchmarkDate))}</time></p>
+            </div>
+            <p>{benchmark.intro}</p>
           </div>
           <div class="benchmark-results">
-            <h3>{benchmark.results}</h3>
+            <h3 class="sr-only">{benchmark.results}</h3>
             <dl>
               <div>
                 <dt>{benchmark.belowTarget}</dt>
@@ -231,13 +219,55 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
               </div>
               <div>
                 <dt>{benchmark.peakMemory}</dt>
-                <dd>{formatSize.format(31.97)} MB</dd>
+                <dd>{formatSize.format(31.97)}<small> MB</small></dd>
               </div>
               <div>
                 <dt>{benchmark.disk}</dt>
-                <dd>{formatSize.format(298.17)} MB</dd>
+                <dd>{formatSize.format(298.17)}<small> MB</small></dd>
               </div>
             </dl>
+          </div>
+          <div class="benchmark-search">
+            <div>
+              <h3>{benchmark.searchHeading}</h3>
+              <p class="benchmark-table-context">{benchmark.searchContext}</p>
+            </div>
+            <BenchmarkTable caption={benchmark.searchCaption} queryLabel={benchmark.query} locale={locale} rows={searchP95} scaleMax={1} />
+          </div>
+          <div class="benchmark-details">
+            <details class="methodology">
+              <summary>{benchmark.methodology}</summary>
+              <div class="methodology-body">
+                <p>{benchmark.percentile}</p>
+                <p>{benchmark.lookups}</p>
+                <p>{benchmark.setup}</p>
+                <p>{benchmark.releases}</p>
+              </div>
+            </details>
+            <details class="methodology">
+              <summary>{benchmark.semanticHeading}</summary>
+              <div class="methodology-body">
+                <p>{benchmark.semanticContext}</p>
+                <BenchmarkTable caption={benchmark.semanticCaption} queryLabel={benchmark.query} locale={locale} rows={semanticP95} />
+              </div>
+            </details>
+            <details class="methodology">
+              <summary>{benchmark.concurrentHeading}</summary>
+              <div class="methodology-body">
+                <p>{benchmark.concurrentContext}</p>
+                <dl class="concurrent-results">
+                  <div>
+                    <dt>{features.exact}</dt>
+                    <dd>{benchmark.concurrentExact}</dd>
+                  </div>
+                  <div>
+                    <dt>{features.typo}</dt>
+                    <dd>{benchmark.concurrentTypo}</dd>
+                  </div>
+                </dl>
+                <p>{benchmark.recovery} <a href={`${repository}/blob/master/ROADMAP.md#validación-del-índice-v7`} hreflang="es">{benchmark.recoveryLink}</a>.</p>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -250,18 +280,24 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
           </div>
           <ol class="quickstart-steps" role="list">
             <li>
-              <h3>{quickstart.build}</h3>
-              <p id="build-context">{quickstart.buildContext}</p>
+              <div class="quickstart-step">
+                <h3>{quickstart.build}</h3>
+                <p id="build-context">{quickstart.buildContext}</p>
+              </div>
               <CommandBlock command={buildCommand} label={quickstart.buildLabel} copyLabel={quickstart.copyBuild} describedBy="build-context" language={language} />
             </li>
             <li>
-              <h3>{quickstart.serve}</h3>
-              <p id="serve-context">{quickstart.serveContext}</p>
+              <div class="quickstart-step">
+                <h3>{quickstart.serve}</h3>
+                <p id="serve-context">{quickstart.serveContext}</p>
+              </div>
               <CommandBlock command={serveCommand} label={quickstart.serveLabel} copyLabel={quickstart.copyServe} describedBy="serve-context" language={language} />
             </li>
             <li>
-              <h3>{quickstart.search}</h3>
-              <p id="search-context">{quickstart.searchContext}</p>
+              <div class="quickstart-step">
+                <h3>{quickstart.search}</h3>
+                <p id="search-context">{quickstart.searchContext}</p>
+              </div>
               <CommandBlock command={searchCommand} label={quickstart.searchLabel} copyLabel={quickstart.copySearch} describedBy="search-context" language={language} />
             </li>
           </ol>
@@ -270,21 +306,23 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
     </main>
 
     <footer class="site-footer" id="pie-de-pagina" aria-labelledby="footer-title">
-      <div class="shell footer-layout">
-        <FooterTermMark symbol={symbol} />
-        <div class="footer-index">
+      <div class="shell">
+        <div class="footer-lockup">
           <h2 id="footer-title">terminoxide</h2>
+          <FooterTermMark symbol={symbol} />
+        </div>
+        <div class="footer-directory">
           <p>{hero.tagline}</p>
           <nav class="footer-nav" aria-label={footer.navigation}>
             <div class="footer-group">
               <h3>{footer.onThisPage}</h3>
-              <ul>
+              <ul role="list">
                 {sectionLinks.map(({ anchor, label }) => <li><a href={anchor}>{label}</a></li>)}
               </ul>
             </div>
             <div class="footer-group">
               <h3>{footer.repository}</h3>
-              <ul>
+              <ul role="list">
                 <li><a href={repository}>{footer.code} <span class="link-arrow" aria-hidden="true"></span></a></li>
                 <li><a href={documentation} hreflang="en">{footer.documentation} <span class="link-arrow" aria-hidden="true"></span></a></li>
                 <li><a href={`${repository}/issues`}>{footer.issues} <span class="link-arrow" aria-hidden="true"></span></a></li>
@@ -292,10 +330,10 @@ const searchCommand = `curl 'http://127.0.0.1:8080/v1/search?query=${quickstart.
             </div>
           </nav>
         </div>
-      </div>
-      <div class="shell footer-bottom">
-        <span>{footer.license} <a href={`${repository}/blob/master/LICENSE`}>Apache 2.0</a></span>
-        <a class="footer-top" href="#inicio">{footer.top} <span class="link-arrow" aria-hidden="true"></span></a>
+        <div class="footer-bottom">
+          <span>{footer.license} <a href={`${repository}/blob/master/LICENSE`}>Apache 2.0</a></span>
+          <a class="footer-top" href="#inicio">{footer.top} <span class="link-arrow" aria-hidden="true"></span></a>
+        </div>
       </div>
     </footer>
   </body>
