@@ -6,6 +6,18 @@ pub const IS_A: u64 = 116680003;
 pub const ICD10_MAP_REFSET: u64 = 447562003;
 pub const ARGENTINE_MEDICINE_REFSET: u64 = 331101000221109;
 
+/// Record groups in a prepared RF2 semantic index, in serialization order.
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+pub enum SemanticTable {
+    Inactive,
+    Relationship,
+    Concrete,
+    Membership,
+    Association,
+    Map,
+}
+
 #[derive(Debug, Default)]
 pub struct Snapshot {
     pub version: String,

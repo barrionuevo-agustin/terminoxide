@@ -6,28 +6,26 @@ use terminoxide_core_model::snomed::{
 
 use super::{SnomedError, SnomedRelease, Table, number, release_date, rows};
 
+pub(super) enum SemanticRow {
+    Inactive(u64),
+    Relationship(u64, Relationship),
+    Concrete(u64, ConcreteRelationship),
+    Membership(u64, u64),
+    Association(u64, Association),
+    Map(u64, MapRule),
+}
+
 const INFERRED: &str = "900000000000011006";
-const RELATIONSHIPS: Table = Table("Terminology", "sct2_Relationship_Snapshot_");
-const CONCRETE: Table = Table("Terminology", "sct2_RelationshipConcreteValues_Snapshot_");
-const MEMBERSHIPS: Table = Table("Refset/Content", "der2_Refset_SimpleSnapshot_");
-const ASSOCIATIONS: Table = Table("Refset/Content", "der2_cRefset_AssociationSnapshot_");
-const MAP: Table = Table("Refset/Map", "der2_iisssccRefset_ExtendedMapSnapshot_");
+pub(super) const RELATIONSHIPS: Table = Table("Terminology", "sct2_Relationship_Snapshot_");
+pub(super) const CONCRETE: Table =
+    Table("Terminology", "sct2_RelationshipConcreteValues_Snapshot_");
+pub(super) const MEMBERSHIPS: Table = Table("Refset/Content", "der2_Refset_SimpleSnapshot_");
+pub(super) const ASSOCIATIONS: Table = Table("Refset/Content", "der2_cRefset_AssociationSnapshot_");
+pub(super) const MAP: Table = Table("Refset/Map", "der2_iisssccRefset_ExtendedMapSnapshot_");
 
 impl SnomedRelease {
     /// Reads the semantic tables of the same complete RF2 Snapshot used for terms.
     pub fn semantics(&mut self) -> Result<Snapshot, SnomedError> {
-        let relationships = self.input.find(RELATIONSHIPS)?;
-        let concrete = self.input.find(CONCRETE)?;
-        let memberships = self.input.find(MEMBERSHIPS)?;
-        let associations = self.input.find(ASSOCIATIONS)?;
-        let map = self.input.find(MAP)?;
-        let effective_date = release_date(&self.concept.name)?;
-        for entry in [&relationships, &concrete, &memberships, &associations, &map] {
-            if release_date(&entry.name)? != effective_date {
-                return Err(SnomedError::ReleaseDate(entry.name.clone()));
-            }
-        }
-
         let mut snapshot = Snapshot {
             version: self.version.clone(),
             ..Snapshot::default()
@@ -50,6 +48,42 @@ impl SnomedRelease {
                 Ok(())
             },
         )?;
+        self.read_semantics(
+            |code| Ok(active_codes.contains(&code)),
+            |row| {
+                match row {
+                    SemanticRow::Inactive(code) => snapshot.inactive.push(code),
+                    SemanticRow::Relationship(code, row) => {
+                        snapshot.relationships.push((code, row))
+                    }
+                    SemanticRow::Concrete(code, row) => snapshot.concrete.push((code, row)),
+                    SemanticRow::Membership(code, row) => snapshot.memberships.push((code, row)),
+                    SemanticRow::Association(code, row) => snapshot.associations.push((code, row)),
+                    SemanticRow::Map(code, row) => snapshot.icd10_map.push((code, row)),
+                }
+                Ok(())
+            },
+        )?;
+        Ok(snapshot)
+    }
+
+    pub(super) fn read_semantics(
+        &mut self,
+        mut is_active: impl FnMut(u64) -> Result<bool, SnomedError>,
+        mut emit: impl FnMut(SemanticRow) -> Result<(), SnomedError>,
+    ) -> Result<(), SnomedError> {
+        let relationships = self.input.find(RELATIONSHIPS)?;
+        let concrete = self.input.find(CONCRETE)?;
+        let memberships = self.input.find(MEMBERSHIPS)?;
+        let associations = self.input.find(ASSOCIATIONS)?;
+        let map = self.input.find(MAP)?;
+        let effective_date = release_date(&self.concept.name)?;
+        for entry in [&relationships, &concrete, &memberships, &associations, &map] {
+            if release_date(&entry.name)? != effective_date {
+                return Err(SnomedError::ReleaseDate(entry.name.clone()));
+            }
+        }
+
         rows(
             self.input.read(&relationships)?,
             [
@@ -64,15 +98,15 @@ impl SnomedRelease {
                 if active == "1" && characteristic == INFERRED {
                     let source = number(source, "sourceId", row)?;
                     let target = number(target, "destinationId", row)?;
-                    if active_codes.contains(&source) && active_codes.contains(&target) {
-                        snapshot.relationships.push((
+                    if is_active(source)? && is_active(target)? {
+                        emit(SemanticRow::Relationship(
                             source,
                             Relationship {
                                 group: small_number(group, "relationshipGroup", row)?,
                                 kind: number(kind, "typeId", row)?,
                                 target,
                             },
-                        ));
+                        ))?;
                     }
                 }
                 Ok(())
@@ -91,15 +125,15 @@ impl SnomedRelease {
             |[active, source, value, group, kind, characteristic], row| {
                 if active == "1" && characteristic == INFERRED {
                     let source = number(source, "sourceId", row)?;
-                    if active_codes.contains(&source) {
-                        snapshot.concrete.push((
+                    if is_active(source)? {
+                        emit(SemanticRow::Concrete(
                             source,
                             ConcreteRelationship {
                                 group: small_number(group, "relationshipGroup", row)?,
                                 kind: number(kind, "typeId", row)?,
                                 value: value.to_owned(),
                             },
-                        ));
+                        ))?;
                     }
                 }
                 Ok(())
@@ -111,10 +145,11 @@ impl SnomedRelease {
             |[active, refset, component], row| {
                 if active == "1" {
                     let component = number(component, "referencedComponentId", row)?;
-                    if active_codes.contains(&component) {
-                        snapshot
-                            .memberships
-                            .push((component, number(refset, "refsetId", row)?));
+                    if is_active(component)? {
+                        emit(SemanticRow::Membership(
+                            component,
+                            number(refset, "refsetId", row)?,
+                        ))?;
                     }
                 }
                 Ok(())
@@ -130,13 +165,13 @@ impl SnomedRelease {
             ],
             |[active, refset, source, target], row| {
                 if active == "1" {
-                    snapshot.associations.push((
+                    emit(SemanticRow::Association(
                         number(source, "referencedComponentId", row)?,
                         Association {
                             refset: number(refset, "refsetId", row)?,
                             target: number(target, "targetComponentId", row)?,
                         },
-                    ));
+                    ))?;
                 }
                 Ok(())
             },
@@ -185,8 +220,8 @@ impl SnomedRelease {
                     {
                         return Err(invalid("effectiveTime", row));
                     }
-                    if active_codes.contains(&source) {
-                        snapshot.icd10_map.push((
+                    if is_active(source)? {
+                        emit(SemanticRow::Map(
                             source,
                             MapRule {
                                 member_id: id.to_owned(),
@@ -199,14 +234,14 @@ impl SnomedRelease {
                                 correlation_id: number(correlation, "correlationId", row)?,
                                 category_id: number(category, "mapCategoryId", row)?,
                             },
-                        ));
+                        ))?;
                     }
                 }
                 Ok(())
             },
         )?;
 
-        Ok(snapshot)
+        Ok(())
     }
 }
 

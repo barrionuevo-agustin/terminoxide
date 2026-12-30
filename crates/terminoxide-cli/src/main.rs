@@ -122,6 +122,8 @@ enum Command {
         job: PathBuf,
         #[arg(long)]
         previous: Option<PathBuf>,
+        #[arg(long)]
+        scratch: PathBuf,
     },
 }
 
@@ -302,7 +304,9 @@ fn run(command: Command) -> Result<(), ServerError> {
                 admin,
             ))
         }
-        Command::ImportWorker { job, previous } => imports::build_worker(&job, previous.as_deref()),
+        Command::ImportWorker { job, previous, scratch } => {
+            imports::build_worker(&job, previous.as_deref(), &scratch)
+        }
     }
 }
 

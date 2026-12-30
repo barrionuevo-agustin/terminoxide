@@ -113,6 +113,7 @@ jobs:
           - REST and gRPC queries over a shared read-only index.
           - Exact, prefix, and typo-tolerant search with English and Spanish support.
           - Managed HTTP imports for SNOMED CT, LOINC, ICD-10, and ICD-11.
+          - Disk-backed RF2 imports with optional staged LOINC Ontology extensions.
           - Supply your own terminology releases and use a local volume for generated indexes.
           EOF
           printf '\nContainer image for Linux x86-64\n\n`%s`\n' "$(cat CONTAINER-IMAGE)" >> notes.md

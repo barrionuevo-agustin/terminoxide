@@ -12,7 +12,10 @@ use terminoxide_core_model::{CodeSystem, Concept, Designation};
 use thiserror::Error;
 use zip::{ZipArchive, result::ZipError};
 
+mod bounded;
+mod extension;
 mod semantics;
+pub use bounded::BoundedRelease;
 
 const CONCEPT: Table = Table("Terminology", "sct2_Concept_Snapshot");
 const DESCRIPTION: Table = Table("Terminology", "sct2_Description_Snapshot");
@@ -55,8 +58,13 @@ pub enum SnomedError {
     DuplicateConcept(u64),
     #[error("active concept {0} has no active English or Spanish description")]
     MissingDescription(u64),
+    #[error("RF2 scratch database error")]
+    Scratch(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("conflicting base and extension RF2 component {0}")]
+    ExtensionConflict(String),
 }
 
+#[derive(Clone, Copy)]
 struct Table(&'static str, &'static str);
 
 enum Input {
@@ -266,16 +274,7 @@ impl SnomedRelease {
                 }
                 let id = number(id, "id", row)?;
                 let flags = preferences.get(&id).copied().unwrap_or(0);
-                let (language, rank) = match (language, kind) {
-                    ("en", FSN) => ("en", 3),
-                    ("en", _) if flags & US != 0 => ("en", 0),
-                    ("en", _) if flags & GB != 0 => ("en", 1),
-                    ("en", _) => ("en", 2),
-                    (_, FSN) => ("es", 3),
-                    (_, _) if flags & ARGENTINA != 0 => ("es-AR", 0),
-                    (_, _) if flags & SPANISH != 0 => ("es", 1),
-                    _ => ("es", 2),
-                };
+                let (language, rank) = description_rank(language, kind, flags);
                 terms.push(Description {
                     id,
                     language,
@@ -289,31 +288,9 @@ impl SnomedRelease {
 
         let mut concepts: Vec<_> = descriptions.into_iter().collect();
         concepts.sort_unstable_by_key(|(id, _)| *id);
-        Ok(concepts.into_iter().map(|(id, mut terms)| {
-            terms.sort_unstable_by_key(|term| (term.language != "en", term.rank, term.id));
-            let display = terms
-                .first()
-                .ok_or(SnomedError::MissingDescription(id))?
-                .value
-                .clone();
-            let mut designations: Vec<Designation> = Vec::with_capacity(terms.len());
-            for term in terms {
-                if !designations.iter().any(|label| {
-                    label.language.as_deref() == Some(term.language) && label.value == term.value
-                }) {
-                    designations.push(Designation {
-                        language: Some(term.language.into()),
-                        value: term.value,
-                    });
-                }
-            }
-            Ok(Concept {
-                system: CodeSystem::SnomedCt,
-                code: id.to_string(),
-                display,
-                designations,
-            })
-        }))
+        Ok(concepts
+            .into_iter()
+            .map(|(id, terms)| assemble_concept(id, terms)))
     }
 }
 
@@ -322,6 +299,45 @@ struct Description {
     language: &'static str,
     rank: u8,
     value: String,
+}
+
+fn description_rank(language: &str, kind: &str, flags: u8) -> (&'static str, u8) {
+    match (language, kind) {
+        ("en", FSN) => ("en", 3),
+        ("en", _) if flags & US != 0 => ("en", 0),
+        ("en", _) if flags & GB != 0 => ("en", 1),
+        ("en", _) => ("en", 2),
+        (_, FSN) => ("es", 3),
+        (_, _) if flags & ARGENTINA != 0 => ("es-AR", 0),
+        (_, _) if flags & SPANISH != 0 => ("es", 1),
+        _ => ("es", 2),
+    }
+}
+
+fn assemble_concept(id: u64, mut terms: Vec<Description>) -> Result<Concept, SnomedError> {
+    terms.sort_unstable_by_key(|term| (term.language != "en", term.rank, term.id));
+    let display = terms
+        .first()
+        .ok_or(SnomedError::MissingDescription(id))?
+        .value
+        .clone();
+    let mut designations: Vec<Designation> = Vec::with_capacity(terms.len());
+    for term in terms {
+        if !designations.iter().any(|label| {
+            label.language.as_deref() == Some(term.language) && label.value == term.value
+        }) {
+            designations.push(Designation {
+                language: Some(term.language.into()),
+                value: term.value,
+            });
+        }
+    }
+    Ok(Concept {
+        system: CodeSystem::SnomedCt,
+        code: id.to_string(),
+        display,
+        designations,
+    })
 }
 
 fn release_date(name: &str) -> Result<&str, SnomedError> {

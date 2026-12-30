@@ -8,6 +8,7 @@ description = "Terminology release ingestion for Terminoxide"
 
 [dependencies]
 csv.workspace = true
+redb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 terminoxide-core-model.workspace = true

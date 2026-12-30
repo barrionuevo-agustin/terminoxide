@@ -2,7 +2,7 @@
 
 use std::{
     fs::File,
-    io::{BufWriter, Seek, Write},
+    io::{self, BufWriter, Seek, Write},
     path::Path,
 };
 
@@ -51,6 +51,61 @@ impl SemanticIndex {
         Table::write(path, FILES[3], snapshot.memberships)?;
         Table::write(path, FILES[4], snapshot.associations)?;
         Table::write(path, FILES[5], snapshot.icd10_map)?;
+        Ok(())
+    }
+
+    pub(crate) fn build_ordered(
+        path: &Path,
+        rows: impl IntoIterator<Item = io::Result<(u8, u64, Vec<u8>)>>,
+    ) -> Result<(), IndexError> {
+        let mut rows = rows.into_iter();
+        let mut next = rows.next().transpose()?;
+        for (kind, name) in FILES.into_iter().enumerate() {
+            let mut file = BufWriter::with_capacity(256 * 1024, File::create(path.join(name))?);
+            file.write_all(MAGIC)?;
+            file.write_all(&0_u64.to_le_bytes())?;
+            let mut offset = HEADER_BYTES as u64;
+            let mut directory = Vec::new();
+            let mut last = None;
+            while next
+                .as_ref()
+                .is_some_and(|(table, _, _)| usize::from(*table) == kind)
+            {
+                let (_, code, payload) = next.take().unwrap();
+                if last.is_some_and(|previous| previous > code) {
+                    return Err(IndexError::InvalidSemanticIndex);
+                }
+                if last != Some(code) {
+                    if let Some(previous) = last {
+                        file.write_all(b"]")?;
+                        offset += 1;
+                        directory.push((previous, offset));
+                    }
+                    file.write_all(b"[")?;
+                    last = Some(code);
+                } else {
+                    file.write_all(b",")?;
+                }
+                file.write_all(&payload)?;
+                offset += 1 + payload.len() as u64;
+                next = rows.next().transpose()?;
+            }
+            if let Some(code) = last {
+                file.write_all(b"]")?;
+                offset += 1;
+                directory.push((code, offset));
+            }
+            for (code, end) in directory {
+                file.write_all(&code.to_le_bytes())?;
+                file.write_all(&end.to_le_bytes())?;
+            }
+            file.seek(std::io::SeekFrom::Start(MAGIC.len() as u64))?;
+            file.write_all(&offset.to_le_bytes())?;
+            file.flush()?;
+        }
+        if next.is_some() {
+            return Err(IndexError::InvalidSemanticIndex);
+        }
         Ok(())
     }
 

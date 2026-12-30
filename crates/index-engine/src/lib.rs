@@ -185,8 +185,52 @@ pub fn build_release_index<E>(
 where
     E: Error + Send + Sync + 'static,
 {
-    let system = source.system;
     let semantic = snomed.map(|snapshot| (snapshot.version.clone(), SemanticInput::New(snapshot)));
+    build_release(destination, previous, source, concepts, semantic, false)
+}
+
+/// Builds a managed RF2 generation using disk-backed, ordered semantic records.
+pub fn build_bounded_snomed_index<E>(
+    destination: &Path,
+    previous: Option<&TerminologyEngine>,
+    source: IndexSource,
+    concepts: impl IntoIterator<Item = Result<Concept, E>>,
+    semantic_rows: impl IntoIterator<Item = io::Result<(u8, u64, Vec<u8>)>>,
+    scratch: &Path,
+) -> Result<IndexManifest, IndexError>
+where
+    E: Error + Send + Sync + 'static,
+{
+    let version = source
+        .release_version
+        .clone()
+        .ok_or(IndexError::SemanticVersionMismatch)?;
+    let files = tempfile::tempdir_in(scratch)?;
+    SemanticIndex::build_ordered(files.path(), semantic_rows)?;
+    let directory = MmapDirectory::open(files.path()).map_err(tantivy::TantivyError::from)?;
+    let semantic = SemanticIndex::open(&directory)?;
+    build_release(
+        destination,
+        previous,
+        source,
+        concepts,
+        Some((version, SemanticInput::Copy(&semantic))),
+        true,
+    )
+}
+
+fn build_release<E>(
+    destination: &Path,
+    previous: Option<&TerminologyEngine>,
+    source: IndexSource,
+    concepts: impl IntoIterator<Item = Result<Concept, E>>,
+    semantic: Option<(String, SemanticInput<'_>)>,
+    bounded: bool,
+) -> Result<IndexManifest, IndexError>
+where
+    E: Error + Send + Sync + 'static,
+{
+    let system = source.system;
     let incoming = concepts.into_iter().map(|result| {
         let concept = result.map_err(|error| IndexError::Input(Box::new(error)))?;
         if concept.system != system {
@@ -204,6 +248,7 @@ where
             incoming,
             BuildAssets {
                 semantic,
+                bounded,
                 ..BuildAssets::default()
             },
         );
@@ -233,6 +278,7 @@ where
             semantic,
             scopes: previous.stored_scopes()?,
             maps: previous.map_inputs(),
+            bounded,
         },
     )
 }
@@ -261,6 +307,7 @@ struct BuildAssets<'a> {
     semantic: Option<(String, SemanticInput<'a>)>,
     scopes: Vec<PreparedScope>,
     maps: Vec<MapInput<'a>>,
+    bounded: bool,
 }
 
 fn build_with_sources<E>(
@@ -276,6 +323,7 @@ where
         semantic,
         mut scopes,
         maps,
+        bounded,
     } = assets;
     require_absent(destination)?;
     let source = sources.first().cloned().ok_or(IndexError::EmptyRelease)?;
@@ -346,6 +394,7 @@ where
         concepts,
         &mut scopes,
         &subtype_counts,
+        bounded,
     )?;
     let snomed_semantic_version = match semantic {
         Some((version, SemanticInput::New(snapshot))) => {
@@ -404,6 +453,7 @@ fn write_index<E>(
     concepts: impl IntoIterator<Item = Result<Concept, E>>,
     scopes: &mut [PreparedScope],
     subtype_counts: &HashMap<u64, u64>,
+    bounded: bool,
 ) -> Result<(), IndexError>
 where
     E: Error + Send + Sync + 'static,
@@ -416,8 +466,12 @@ where
     let label_length_field = fields.shortest_label.ok_or(IndexError::SchemaMismatch)?;
     let subtype_field = fields.subtype_count.ok_or(IndexError::SchemaMismatch)?;
     let index = Index::create_in_dir(path, schema)?;
-    let mut writer: IndexWriter<TantivyDocument> =
-        index.writer_with_num_threads(1, WRITER_MEMORY_BUDGET)?;
+    let budget = if bounded {
+        24_000_000
+    } else {
+        WRITER_MEMORY_BUDGET
+    };
+    let mut writer: IndexWriter<TantivyDocument> = index.writer_with_num_threads(1, budget)?;
     // Consolidate this immutable snapshot after indexing to avoid expanding
     // every fuzzy token independently against many Lucene-style segments.
     writer.set_merge_policy(Box::new(NoMergePolicy));
@@ -712,6 +766,7 @@ impl TerminologyEngine {
                 semantic,
                 scopes,
                 maps: retained,
+                bounded: false,
             },
         )
     }
@@ -791,6 +846,7 @@ impl TerminologyEngine {
                 semantic: self.semantic_input(),
                 scopes: self.stored_scopes()?,
                 maps: self.map_inputs(),
+                bounded: false,
             },
         )
     }

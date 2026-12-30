@@ -137,7 +137,118 @@ async fn managed_imports_replace_one_edition_and_survive_restart() {
     );
 }
 
-fn import_release(admin: SocketAddr, route: &str, body: &str) -> Value {
+#[tokio::test]
+async fn managed_rf2_import_keeps_base_status_and_adds_staged_ontology() {
+    let workspace = tempdir().unwrap();
+    let server = RunningServer::start_managed(workspace.path());
+    let admin = server.admin.unwrap();
+    let rest = server.rest.unwrap();
+    let route = "snomed-ct?filename=Edition.zip&expected_version=2026-11-20&ontology_version=2.83";
+    let base = rf2_archive(false);
+    assert_eq!(
+        request(
+            admin,
+            "POST",
+            &format!("/v1/admin/imports/{route}"),
+            Some(IMPORT_TOKEN),
+            &base
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        request(
+            admin,
+            "POST",
+            "/v1/admin/releases/loinc-ontology?filename=Ontology.zip&version=2.83",
+            Some(IMPORT_TOKEN),
+            rf2_archive(true),
+        )
+        .0,
+        201
+    );
+    let job = import_release(admin, route, base);
+    assert_eq!(job["phase"], "completed", "{job}");
+    assert_eq!(job["ontology_version"], "2.83");
+    assert_eq!(job["manifest"]["snomed_semantic_version"], "2026-11-20");
+    assert_eq!(job["manifest"]["concept_count"], 2);
+    assert_eq!(
+        get(rest, "/v1/snomed/status?code=100002").1["active"],
+        false
+    );
+    assert_eq!(get(rest, "/v1/snomed/status?code=100003").1["active"], true);
+}
+
+fn rf2_archive(extension: bool) -> Vec<u8> {
+    const CONCEPTS: &str = "id\teffectiveTime\tactive\tmoduleId\tdefinitionStatusId\n";
+    const DESCRIPTIONS: &str = "id\teffectiveTime\tactive\tmoduleId\tconceptId\tlanguageCode\ttypeId\tterm\tcaseSignificanceId\n";
+    let (version, scope, concepts, descriptions) = if extension {
+        (
+            "20261021",
+            "LO1010000",
+            "100002\t20261021\t1\t11010000107\t900000000000074008\n100003\t20261021\t1\t11010000107\t900000000000074008\n",
+            "200003\t20261021\t1\t11010000107\t100003\ten\t900000000000013009\tSynthetic LOINC concept\t0\n",
+        )
+    } else {
+        (
+            "20261120",
+            "ArgentinaEdition",
+            "100001\t20261001\t1\t900000000000207008\t900000000000074008\n100002\t20261001\t0\t900000000000207008\t900000000000074008\n",
+            "200001\t20261001\t1\t900000000000207008\t100001\ten\t900000000000013009\tSynthetic base concept\t0\n",
+        )
+    };
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut add = |path: &str, header: &str, rows: &str| {
+        zip.start_file(
+            format!("Snapshot/{path}_{scope}_{version}.txt"),
+            SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(header.as_bytes()).unwrap();
+        zip.write_all(rows.as_bytes()).unwrap();
+    };
+    add("Terminology/sct2_Concept_Snapshot", CONCEPTS, concepts);
+    add(
+        "Terminology/sct2_Description_Snapshot",
+        DESCRIPTIONS,
+        descriptions,
+    );
+    add(
+        "Refset/Language/der2_cRefset_LanguageSnapshot",
+        "active\tmoduleId\trefsetId\treferencedComponentId\tacceptabilityId\n",
+        "",
+    );
+    if !extension {
+        add(
+            "Terminology/sct2_Relationship_Snapshot",
+            "active\tsourceId\tdestinationId\trelationshipGroup\ttypeId\tcharacteristicTypeId\n",
+            "",
+        );
+        add(
+            "Terminology/sct2_RelationshipConcreteValues_Snapshot",
+            "active\tsourceId\tvalue\trelationshipGroup\ttypeId\tcharacteristicTypeId\n",
+            "",
+        );
+        add(
+            "Refset/Content/der2_Refset_SimpleSnapshot",
+            "active\trefsetId\treferencedComponentId\n",
+            "",
+        );
+        add(
+            "Refset/Content/der2_cRefset_AssociationSnapshot",
+            "active\trefsetId\treferencedComponentId\ttargetComponentId\n",
+            "",
+        );
+        add(
+            "Refset/Map/der2_iisssccRefset_ExtendedMapSnapshot",
+            "id\teffectiveTime\tactive\trefsetId\treferencedComponentId\tmapGroup\tmapPriority\tmapRule\tmapAdvice\tmapTarget\tcorrelationId\tmapCategoryId\n",
+            "",
+        );
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn import_release(admin: SocketAddr, route: &str, body: impl AsRef<[u8]>) -> Value {
     let (status, accepted) = request(
         admin,
         "POST",

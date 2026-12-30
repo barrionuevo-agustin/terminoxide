@@ -168,6 +168,14 @@ SHA-256. Terminoxide stores the archive and `receipt.json` in
 `<data-dir>/releases/loinc-ontology/<version>/`. Existing versions are protected
 against replacement. Search continues on the current index.
 
+To include the stored extension in a SNOMED CT import, append
+`&ontology_version=2.83` to the SNOMED CT upload URL. Terminoxide keeps the
+base edition's rows for shared International component IDs and builds the
+combined snapshot in the managed import worker. The worker uses local scratch
+files for the RF2 joins. On Linux it runs at reduced CPU priority. Under a
+cgroup v2 memory limit, the server can stop it to leave memory for queries.
+A failed construction leaves the previous index available.
+
 ### Rebuild a pinned snapshot
 
 `benchmarks/build_snapshot.py` takes a local JSON recipe and a release build of `terminoxide`. Give the recipe a `releases` object with entries for `snomed-ct`, `loinc`, `icd-10`, and `icd-11`. Each entry specifies `file`, `version`, and `sha256`. Use a conventionally named LOINC ZIP so the manifest records its pinned version. The optional `scopes` input is one object with `file` and `sha256`. The optional `value_sets` and `concept_maps` inputs are arrays of those objects. Paths resolve relative to the recipe file.

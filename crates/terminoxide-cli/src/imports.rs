@@ -1,8 +1,8 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -21,9 +21,14 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use terminoxide_core_model::CodeSystem;
 use terminoxide_index_engine::{
-    ActiveIndex, IndexManifest, IndexSource, TerminologyEngine, build_release_index,
+    ActiveIndex, IndexManifest, IndexSource, TerminologyEngine, build_bounded_snomed_index,
+    build_release_index,
 };
-use terminoxide_parsers::{icd::IcdRelease, loinc::LoincRelease, snomed::SnomedRelease};
+use terminoxide_parsers::{
+    icd::IcdRelease,
+    loinc::LoincRelease,
+    snomed::{BoundedRelease, SnomedRelease},
+};
 use tokio::{io::AsyncWriteExt, sync::Semaphore, time::timeout};
 
 use crate::{ServerError, loinc_source};
@@ -180,20 +185,30 @@ impl Imports {
         status: &mut ImportStatus,
         started: Instant,
     ) -> Result<TerminologyEngine, ServerError> {
+        let scratch = tempfile::Builder::new()
+            .prefix("scratch-")
+            .tempdir_in(job)?;
+        let stderr = scratch.path().join("worker.stderr");
         let mut worker = Command::new(std::env::current_exe()?);
         worker
             .arg("import-worker")
             .arg(job)
+            .arg("--scratch")
+            .arg(scratch.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(File::create(&stderr)?)
             .env_remove("TERMINOXIDE_ADMIN_TOKEN");
         if let Some(active) = self.active_id()? {
             worker
                 .arg("--previous")
                 .arg(self.job(&active).join("index"));
         }
-        let result = worker.output()?;
-        if !result.status.success() {
-            let detail = String::from_utf8_lossy(&result.stderr);
-            return Err(format!("indexer exited with {}: {}", result.status, detail.trim()).into());
+        let result = wait_for_builder(worker)?;
+        if !result.success() {
+            let mut detail = String::new();
+            File::open(stderr)?.take(8192).read_to_string(&mut detail)?;
+            return Err(format!("indexer exited with {result}: {}", detail.trim()).into());
         }
         let output = job.join("index");
         let engine = TerminologyEngine::open(&output)?;
@@ -206,12 +221,23 @@ impl Imports {
 }
 
 /// Run indexing in a child so its allocator and mappings are released before activation.
-pub fn build_worker(job: &Path, previous: Option<&Path>) -> Result<(), ServerError> {
+pub fn build_worker(
+    job: &Path,
+    previous: Option<&Path>,
+    scratch: &Path,
+) -> Result<(), ServerError> {
     let status =
         read_json_if_exists::<ImportStatus>(&job.join(STATUS))?.ok_or("missing import metadata")?;
     if !matches!(status.phase, Phase::Building) || !valid_filename(&status.filename, status.system)
     {
         return Err("invalid build request".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        rustix::process::nice(10)?;
+        // Prefer terminating the expendable builder if it reaches the container limit
+        // before the supervisor can stop it.
+        let _ = fs::write("/proc/self/oom_score_adj", b"500");
     }
     let previous = previous.map(TerminologyEngine::open).transpose()?;
     let previous = previous.as_ref();
@@ -219,20 +245,34 @@ pub fn build_worker(job: &Path, previous: Option<&Path>) -> Result<(), ServerErr
     let output = job.join("index");
     match status.system {
         CodeSystem::SnomedCt => {
-            let mut release = SnomedRelease::open(&input)?;
+            let base = SnomedRelease::open(&input)?;
             let source = IndexSource {
                 system: status.system,
                 file_name: status.filename.clone(),
-                release_version: Some(release.release_version().into()),
+                release_version: Some(base.release_version().into()),
             };
             check_version(&source, &status.expected_version)?;
-            let semantics = release.semantics()?;
-            build_release_index(
+            let mut release = match status.ontology_version {
+                Some(version) => {
+                    let root = job
+                        .parent()
+                        .and_then(Path::parent)
+                        .ok_or("invalid import path")?;
+                    let extension = staged_ontology(root, &version)?;
+                    base.with_loinc_ontology(&extension, scratch)?
+                }
+                None => base,
+            };
+            let release = BoundedRelease::stage(&mut release, &scratch.join("snapshot.redb"))?;
+            build_bounded_snomed_index(
                 &output,
                 previous,
                 source,
                 release.concepts()?,
-                Some(semantics),
+                release
+                    .semantic_rows()?
+                    .map(|row| row.map_err(io::Error::other)),
+                scratch,
             )?
         }
         CodeSystem::Loinc => {
@@ -276,6 +316,8 @@ struct ImportStatus {
     system: CodeSystem,
     filename: String,
     expected_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ontology_version: Option<String>,
     phase: Phase,
     upload_bytes: u64,
     upload_ms: u64,
@@ -289,6 +331,7 @@ struct ImportStatus {
 struct Upload {
     filename: String,
     expected_version: Option<String>,
+    ontology_version: Option<String>,
 }
 
 async fn upload(
@@ -314,6 +357,24 @@ async fn upload(
             StatusCode::BAD_REQUEST,
             "invalid expected_version",
         ));
+    }
+    if let Some(version) = &request.ontology_version {
+        if system != CodeSystem::SnomedCt || !valid_ontology_version(version) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "invalid LOINC Ontology version",
+            ));
+        }
+        staged_ontology(&state.root, version).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "LOINC Ontology version is not staged",
+                )
+            } else {
+                error.into()
+            }
+        })?;
     }
     check_upload_length(&headers, state.max_upload)?;
     let permit = state.worker.clone().try_acquire_owned().map_err(|_| {
@@ -347,6 +408,7 @@ async fn upload(
         system,
         filename: request.filename,
         expected_version: request.expected_version,
+        ontology_version: request.ontology_version,
         phase: Phase::Building,
         upload_bytes: bytes,
         upload_ms: elapsed_ms(started),
@@ -376,7 +438,7 @@ struct StageOntology {
     version: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct StagedRelease {
     version: String,
     filename: String,
@@ -393,15 +455,7 @@ async fn stage_ontology(
 ) -> Result<(StatusCode, Json<StagedRelease>), ApiError> {
     state.authorize(&headers)?;
     if !valid_filename(&request.filename, CodeSystem::SnomedCt)
-        || request.version.len() > 16
-        || !request
-            .version
-            .split_once('.')
-            .is_some_and(|(major, minor)| {
-                [major, minor]
-                    .iter()
-                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-            })
+        || !valid_ontology_version(&request.version)
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -545,6 +599,41 @@ fn valid_id(id: &str) -> bool {
         })
 }
 
+fn valid_ontology_version(version: &str) -> bool {
+    version.len() <= 16
+        && version.split_once('.').is_some_and(|(major, minor)| {
+            [major, minor]
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+}
+
+fn staged_ontology(root: &Path, version: &str) -> io::Result<PathBuf> {
+    if !valid_ontology_version(version) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Ontology version",
+        ));
+    }
+    let root = root.join("releases").join("loinc-ontology").join(version);
+    let receipt: StagedRelease = read_json_if_exists(&root.join("receipt.json"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing Ontology receipt"))?;
+    if receipt.version != version || !valid_filename(&receipt.filename, CodeSystem::SnomedCt) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Ontology receipt",
+        ));
+    }
+    let file = root.join(receipt.filename);
+    if fs::metadata(&file)?.len() != receipt.upload_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Ontology ZIP length changed",
+        ));
+    }
+    Ok(file)
+}
+
 fn valid_filename(filename: &str, system: CodeSystem) -> bool {
     let extensions: &[&str] = match system {
         CodeSystem::SnomedCt => &["zip"],
@@ -585,6 +674,63 @@ fn check_version(source: &IndexSource, expected: &Option<String>) -> Result<(), 
 
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_for_builder(mut worker: Command) -> io::Result<std::process::ExitStatus> {
+    worker.status()
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_builder(mut worker: Command) -> io::Result<std::process::ExitStatus> {
+    let mut child = worker.spawn()?;
+    let Some((stats, limit)) = import_memory_budget() else {
+        return child.wait();
+    };
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if let Ok(stats) = fs::read_to_string(&stats) {
+            // File pages are reclaimable; only count the memory pressure that can
+            // deny allocations to the query process.
+            let used: u64 = stats
+                .lines()
+                .filter_map(|line| {
+                    let (kind, bytes) = line.split_once(' ')?;
+                    if matches!(kind, "anon" | "kernel" | "shmem") {
+                        bytes.parse::<u64>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .sum();
+            if used > limit {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(io::Error::other(
+                    "index construction stopped to preserve memory for queries",
+                ));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn import_memory_budget() -> Option<(PathBuf, u64)> {
+    let membership = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let relative = membership
+        .lines()
+        .find_map(|line| line.strip_prefix("0::/"))?;
+    let directory = Path::new("/sys/fs/cgroup").join(relative);
+    let max = fs::read_to_string(directory.join("memory.max"))
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    let headroom = (max / 8).max(16 * 1024 * 1024);
+    Some((directory.join("memory.stat"), max.saturating_sub(headroom)))
 }
 
 fn directory_bytes(path: &Path) -> io::Result<u64> {
